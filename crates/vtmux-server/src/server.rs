@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use mio::net::{UnixListener, UnixStream};
 use mio::{Events, Interest, Poll, Token};
-use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM, SIGUSR1};
+use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM, SIGUSR1, SIGUSR2};
 use signal_hook_mio::v1_0::Signals;
 use vtmux_core::cmd::{self, CmdError, ConfigEnv};
 use vtmux_core::error::EdgeError;
@@ -99,6 +99,10 @@ pub struct ServerConfig {
     /// what `vtmux-upgrade` without `-b` resolves (live-upgrade spec,
     /// decision 22).
     pub binary: Option<PathBuf>,
+    /// Where to write the debug log (GitHub issue #9). `None` leaves
+    /// debug logging off with no file created and SIGUSR2 ignored; `Some`
+    /// starts enabled and SIGUSR2 toggles it.
+    pub debug_log: Option<PathBuf>,
 }
 
 /// How much of a client's socket is read in one loop turn. A client typing
@@ -916,6 +920,9 @@ pub struct Server {
     /// The path the server was started as, carried across upgrades
     /// ([`ServerConfig::binary`]).
     pub(crate) start_binary: Option<PathBuf>,
+    /// Server-side debug log (GitHub issue #9). `None` when not
+    /// configured: SIGUSR2 is ignored and no file is ever opened.
+    pub debug_log: Option<crate::debug_log::DebugLog>,
 }
 
 /// tmux.c `checkshell`: absolute, not tmux itself, executable.
@@ -1042,7 +1049,11 @@ fn global_environ(config: &ServerConfig) -> Environ {
         config
             .environ
             .iter()
-            .filter(|(k, _)| !k.starts_with("VTMUX_TEST_") && k != crate::environ::TOKEN_VAR)
+            .filter(|(k, _)| {
+                !k.starts_with("VTMUX_TEST_")
+                    && k != crate::environ::TOKEN_VAR
+                    && k != "VTMUX_LOG"
+            })
             .cloned(),
     );
     if let Some(cwd) = &config.cwd {
@@ -1111,6 +1122,7 @@ impl Server {
             focus_scans: 0,
             next_client: 0,
             cmd_number: 0,
+            debug_log: config.debug_log.clone().map(crate::debug_log::DebugLog::new),
             config,
             config_loaded: false,
             cfg_finished: false,
@@ -6919,8 +6931,12 @@ impl Server {
                 // server_signal: SIGTERM/SIGINT exit (server.c:442-446).
                 SIGTERM | SIGINT => self.begin_shutdown(),
                 SIGUSR1 => self.recreate_socket(),
-                // SIGUSR2 toggles tmux's debug log, which vtmux does not
-                // have; the rest are caught and ignored like server_signal.
+                // SIGUSR2 toggles the debug log when one was configured
+                // (GitHub issue #9). With no log, it is caught and
+                // ignored like server_signal, so tests that spam SIGUSR2
+                // (`crates/vtmux/tests/upgrade.rs`) see no behaviour
+                // change and no stray file is created.
+                SIGUSR2 => self.toggle_debug_log(),
                 _ => {}
             }
         }
@@ -6946,6 +6962,23 @@ impl Server {
             .is_ok()
         {
             self.listener = Some(fresh);
+        }
+    }
+
+    /// SIGUSR2 (GitHub issue #9): toggle the configured debug log. With
+    /// no log, this is a no-op.
+    fn toggle_debug_log(&mut self) {
+        if let Some(log) = self.debug_log.as_mut() {
+            // Log the transition on both sides so a reader sees exactly
+            // when a window opened and closed.
+            let was = log.enabled();
+            if was {
+                log.log(format_args!("debug-log disabled"));
+            }
+            let now = log.toggle();
+            if now {
+                log.log(format_args!("debug-log enabled"));
+            }
         }
     }
 
@@ -9910,5 +9943,145 @@ mod tests {
         );
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A configured debug log records the key, the binding match and the
+    /// command dispatch for one keystroke (GitHub issue #9).
+    #[test]
+    fn debug_log_records_key_binding_and_dispatch() {
+        use super::snapshot::tests as st;
+        use super::*;
+        let dir = st::temp_dir("dlog-keys");
+        let log_path = dir.join("debug.log");
+        let (l, socket) = st::listener(&dir, "a");
+        let config = ServerConfig {
+            debug_log: Some(log_path.clone()),
+            ..ServerConfig::default()
+        };
+        let mut server = Server::new(l, socket, config).unwrap();
+        st::ok(
+            &mut server,
+            &dir,
+            &["new-session", "-d", "-s", "s", "cat", "-"],
+        );
+        // Rebind F5 to a readonly command that is safe to dispatch.
+        st::ok(&mut server, &dir, &["bind", "-n", "F5", "display-message", "hi"]);
+        let (term, _peer) = st::attach(&mut server, &dir, "s", &[]);
+        let key = crate::keys::Key {
+            base: crate::keys::Base::Named(crate::keys::Named::F(5)),
+            ctrl: false,
+            meta: false,
+            shift: false,
+            esc_prefix: false,
+        };
+        server.handle_key0(
+            term,
+            crate::key_dispatch::KeyKind::Key(key, b"\x1b[15~".to_vec()),
+            None,
+        );
+        server.cmdq_process();
+        // Flush: drop the log so BufWriter writes out.
+        drop(server.debug_log.take());
+        let body = std::fs::read_to_string(&log_path).unwrap();
+        assert!(body.contains("key "), "no key entry: {body}");
+        assert!(body.contains("bind "), "no bind entry: {body}");
+        assert!(body.contains("dispatch "), "no dispatch entry: {body}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// SIGUSR2 toggles the debug log: after a toggle-off, further key
+    /// events leave no new lines; after a toggle-on, they do again.
+    #[test]
+    fn debug_log_toggle_silences_and_resumes() {
+        use super::snapshot::tests as st;
+        use super::*;
+        let dir = st::temp_dir("dlog-toggle");
+        let log_path = dir.join("debug.log");
+        let (l, socket) = st::listener(&dir, "a");
+        let config = ServerConfig {
+            debug_log: Some(log_path.clone()),
+            ..ServerConfig::default()
+        };
+        let mut server = Server::new(l, socket, config).unwrap();
+        st::ok(
+            &mut server,
+            &dir,
+            &["new-session", "-d", "-s", "s", "cat", "-"],
+        );
+        let (term, _peer) = st::attach(&mut server, &dir, "s", &[]);
+        let send = |server: &mut Server| {
+            let key = crate::keys::Key {
+                base: crate::keys::Base::Char('q'),
+                ctrl: false,
+                meta: false,
+                shift: false,
+                esc_prefix: false,
+            };
+            server.handle_key0(
+                term,
+                crate::key_dispatch::KeyKind::Key(key, b"q".to_vec()),
+                None,
+            );
+            server.cmdq_process();
+        };
+        send(&mut server);
+        // SIGUSR2: disable.
+        server.toggle_debug_log();
+        assert!(!server.debug_log.as_ref().unwrap().enabled());
+        send(&mut server);
+        // SIGUSR2: enable.
+        server.toggle_debug_log();
+        send(&mut server);
+        drop(server.debug_log.take());
+        let body = std::fs::read_to_string(&log_path).unwrap();
+        let key_lines = body.lines().filter(|l| l.contains("key ")).count();
+        assert_eq!(
+            key_lines, 2,
+            "expected 2 key lines (toggle hid the middle one): {body}"
+        );
+        assert!(body.contains("debug-log disabled"), "{body}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Default: no debug log configured, no file written, SIGUSR2 is a
+    /// no-op (matches the pre-existing behaviour the `cli.rs`,
+    /// `attach.rs`, `control.rs` and `upgrade.rs` tests depend on).
+    #[test]
+    fn debug_log_off_by_default_creates_no_file() {
+        use super::snapshot::tests as st;
+        let dir = st::temp_dir("dlog-off");
+        let mut server = st::server(&dir);
+        assert!(server.debug_log.is_none());
+        server.toggle_debug_log();
+        assert!(server.debug_log.is_none());
+        st::ok(
+            &mut server,
+            &dir,
+            &["new-session", "-d", "-s", "s", "cat", "-"],
+        );
+        let (term, _peer) = st::attach(&mut server, &dir, "s", &[]);
+        let key = crate::keys::Key {
+            base: crate::keys::Base::Char('q'),
+            ctrl: false,
+            meta: false,
+            shift: false,
+            esc_prefix: false,
+        };
+        server.handle_key0(
+            term,
+            crate::key_dispatch::KeyKind::Key(key, b"q".to_vec()),
+            None,
+        );
+        // Nothing like vtmux-server-*.log appears in dir.
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            assert!(
+                !name.ends_with(".log"),
+                "unexpected log file: {}",
+                entry.path().display()
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

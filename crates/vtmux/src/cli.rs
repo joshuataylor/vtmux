@@ -33,6 +33,10 @@ pub struct Cli {
     /// The command words after the options, as given: tmux's argv is C
     /// strings, so a word need not be UTF-8 (`set-buffer` keeps the bytes).
     pub command: Vec<Vec<u8>>,
+    /// `-v` count (GitHub issue #9). tmux uses this to raise its debug
+    /// log level; vtmux uses any non-zero value to enable the server-side
+    /// debug log at a default path when `VTMUX_LOG` was not set.
+    pub verbose: u8,
 }
 
 /// What `main` does instead of running a command.
@@ -119,8 +123,9 @@ pub fn parse(args: &[OsString], progname: &str) -> Result<Cli, Early> {
                 ('h', _) => return Err(Early::Help),
                 ('V', _) => return Err(Early::Version),
                 ('l', _) => cli.login = true,
-                // -v (logging) changes nothing vtmux does; accepted like -q.
-                ('q' | 'v', _) => {}
+                ('q', _) => {}
+                // `-v` turns the server-side debug log on; count for -vv.
+                ('v', _) => cli.verbose = cli.verbose.saturating_add(1),
                 ('L', Some(v)) => cli.label = Some(v),
                 ('N', _) => cli.no_start = true,
                 ('S', Some(v)) => cli.socket = Some(PathBuf::from(v)),
@@ -170,6 +175,11 @@ mod tests {
         assert!(!p(&["-c", "x"]).unwrap().login);
         // `-fL`: L is -f's argument.
         assert_eq!(p(&["-fL"]).unwrap().config_files, vec![PathBuf::from("L")]);
+        // `-v` and `-vv` count up (GitHub issue #9).
+        assert_eq!(p(&[]).unwrap().verbose, 0);
+        assert_eq!(p(&["-v"]).unwrap().verbose, 1);
+        assert_eq!(p(&["-vv"]).unwrap().verbose, 2);
+        assert_eq!(p(&["-v", "-v"]).unwrap().verbose, 2);
     }
 
     /// Command words are passed on byte for byte (reviewer-36: `setb` of

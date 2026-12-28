@@ -132,6 +132,25 @@ fn tty_control_chars() -> Vec<u8> {
     vtmux_server::sys::pty::control_chars(io::stdin()).unwrap_or_default()
 }
 
+/// Where the server-side debug log (GitHub issue #9) writes. `VTMUX_LOG`
+/// wins; otherwise `-v`/`-vv` picks `./vtmux-server-<pid>.log` (tmux uses
+/// the same convention). Without either, the server runs with no log and
+/// no file is ever created.
+fn debug_log_path(cli: &cli::Cli, env: &[(String, String)]) -> Option<PathBuf> {
+    if let Some((_, v)) = env.iter().find(|(k, _)| k == "VTMUX_LOG")
+        && !v.is_empty()
+    {
+        return Some(PathBuf::from(v));
+    }
+    if cli.verbose > 0 {
+        return Some(PathBuf::from(format!(
+            "vtmux-server-{}.log",
+            std::process::id()
+        )));
+    }
+    None
+}
+
 /// The environment as UTF-8 pairs; others are skipped.
 fn client_env() -> Vec<(String, String)> {
     std::env::vars_os()
@@ -371,6 +390,7 @@ fn client_main(mut args: Vec<OsString>) -> ExitCode {
     let cwd = find_cwd()
         .or_else(find_home)
         .unwrap_or_else(|| PathBuf::from("/"));
+    let debug_log = debug_log_path(&cli, &env);
     let config = || ServerConfig {
         config_quiet: cli.config_files.is_empty(),
         config_files: if cli.config_files.is_empty() {
@@ -383,6 +403,7 @@ fn client_main(mut args: Vec<OsString>) -> ExitCode {
         default_socket,
         dry_run: false,
         binary: start_binary(&argv0),
+        debug_log: debug_log.clone(),
     };
     let (mut stream, started) = match connect_or_start(&path, start, default_socket, config) {
         Ok(s) => s,

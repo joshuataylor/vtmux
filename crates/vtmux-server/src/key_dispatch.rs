@@ -184,6 +184,7 @@ impl Server {
     /// activity update. `true` when the key was taken by the tables (a
     /// binding ran, or the prefix or a table switch swallowed it); `false`
     /// when it goes to the pane.
+    #[expect(clippy::too_many_lines, reason = "the key table walk, prefix timeout, repeat and debug-log entries belong together; splitting would lose the control flow")]
     pub(crate) fn handle_key(
         &mut self,
         id: ClientId,
@@ -210,6 +211,14 @@ impl Server {
             mode_table.clone_into(&mut table);
         }
         let mut first = table.clone();
+        crate::debug_log::log!(
+            self,
+            "key {:?} client={} table={} repeating={}",
+            key,
+            id.0,
+            table,
+            self.clients[&id].keys.repeating
+        );
         'table_changed: loop {
             // The prefix always switches to the prefix table, unless there.
             let prefix = self.session_key_option(s, "prefix");
@@ -245,6 +254,17 @@ impl Server {
                     continue 'table_changed;
                 }
 
+                if let Some((bkey, repeat, _)) = binding.as_ref() {
+                    crate::debug_log::log!(
+                        self,
+                        "bind client={} table={} key={:?} match={:?} repeat={}",
+                        id.0,
+                        table,
+                        lookup,
+                        bkey,
+                        repeat
+                    );
+                }
                 if let Some((bkey, repeat, commands)) = binding {
                     // Repeating, but this binding does not: stop and try
                     // again from the default table.
@@ -304,8 +324,20 @@ impl Server {
             // another table is swallowed, not passed to the pane.
             if first != table && !was_repeating {
                 self.set_key_table(id, None);
+                crate::debug_log::log!(
+                    self,
+                    "unbound client={} key={:?} swallowed=true",
+                    id.0,
+                    key
+                );
                 return true;
             }
+            crate::debug_log::log!(
+                self,
+                "unbound client={} key={:?} passthrough=true",
+                id.0,
+                key
+            );
             return false;
         }
     }
@@ -325,6 +357,14 @@ impl Server {
         mouse: Option<&crate::mouse::MouseEvent>,
         current: Option<crate::target::Found>,
     ) {
+        crate::debug_log::log!(
+            self,
+            "dispatch client={} key={:?} repeat={} commands={}",
+            id.0,
+            key,
+            repeat,
+            commands.calls.len()
+        );
         let Some(c) = self.clients.get(&id) else {
             return;
         };

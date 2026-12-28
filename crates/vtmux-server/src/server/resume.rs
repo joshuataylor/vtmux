@@ -273,6 +273,10 @@ fn restore(
         dry_run,
         // The snapshot carries it (`Server::start_binary`).
         binary: None,
+        // The resumed server inherits the running one's debug log from
+        // the snapshot (`Server::debug_log` is rebuilt in `from_snapshot`
+        // if the snapshot ever carries one); the dry run never writes.
+        debug_log: None,
     };
     let mut server = match salvaged {
         Some(salvaged) => {
@@ -695,6 +699,7 @@ fn serve_held(mut held: Vec<OwnedFd>, why: &str) -> i32 {
             default_socket: default_socket(&socket),
             dry_run: false,
             binary: None,
+            debug_log: None,
         };
         if listener.set_nonblocking(true).is_ok()
             && let Ok(mut server) = Server::new(listener, socket, config)
