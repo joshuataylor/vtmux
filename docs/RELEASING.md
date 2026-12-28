@@ -4,7 +4,9 @@ A release is a version, a GitHub release with prebuilt tarballs, and the crates 
 
 ## Version
 
-vtmux's version is the tmux release it is tested against (D25), set by `version` in `[workspace.package]` of `Cargo.toml`: `3.8.0-rc.1` is printed by `vtmux -V` as `3.8-rc1`. A bump changes it in every place a crate names it, which `cargo test -p xtask publish` checks:
+vtmux's version is the tmux release it is tested against (D25), with optional vtmux-only patch suffixes (`3.8a-1`, `3.8a-2`, …). `DISPLAY_VERSION` in `crates/vtmux-core/src/version.rs` sets what `vtmux -V` and `#{vtmux_version}` print; `version` in `[workspace.package]` of `Cargo.toml` carries the monotonic Cargo semver (`3.8.1`, `3.8.2`, …). A bump changes it in every place a crate names it, which `cargo test -p xtask publish` checks:
+
+- `DISPLAY_VERSION` in `crates/vtmux-core/src/version.rs`;
 
 - `[workspace.package] version` and the `=` requirements in `[workspace.dependencies]` (`Cargo.toml`);
 - `version` of the two forks and the `=` requirements on them (`third_party/libghostty-rs/libghostty-vt-sys/Cargo.toml`, `libghostty-vt/Cargo.toml`, `crates/vtmux-vt/Cargo.toml`);

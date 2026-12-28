@@ -1207,7 +1207,7 @@ fn own_name() {
         )
     );
     let v = w.raw(&["-V"]);
-    assert_eq!(v.stdout, "vtmux 3.8a\n");
+    assert_eq!(v.stdout, "vtmux 3.8a-1\n");
     assert!(
         w.raw(&["-Z"])
             .stderr
@@ -1263,7 +1263,7 @@ fn version_formats() {
     let w = World::new(&vtmux_bin());
     w.run(&["new", "-d", "-s", "a", "cat", "-"]);
     let r = w.run(&["display", "-p", "#{version} #{vtmux_version}"]);
-    assert_eq!((r.code, r.stdout.as_str()), (0, "3.8a 3.8a\n"));
+    assert_eq!((r.code, r.stdout.as_str()), (0, "3.8a 3.8a-1\n"));
     let r = w.run(&[
         "if-shell",
         "-F",

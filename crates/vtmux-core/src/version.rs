@@ -1,15 +1,19 @@
 //! vtmux's own version (D25): the tmux release it is tested against, with
-//! tmux-style letter releases and pre-release suffixes. Cargo carries a
-//! semver, so `3.8.0-beta.1` displays as `3.8-beta1` and `3.8.1` as `3.8a`.
+//! optional vtmux-only patch suffixes (`3.8a-1`, `3.8a-2`, …). Cargo carries
+//! a monotonic semver (`3.8.1`, `3.8.2`, …) so crates.io upgrades work across
+//! both tmux letter releases and vtmux-only fixes.
 
 /// The tmux version vtmux reports as `tmux -V` and `#{version}` (D21): the
 /// bare release plugins gate on.
 pub const TMUX_VERSION: &str = "3.8a";
 
-/// The display version of this build, from the workspace's Cargo version.
+/// The display version of this build (`vtmux -V` and `#{vtmux_version}`).
+pub const DISPLAY_VERSION: &str = "3.8a-1";
+
+/// The display version of this build.
 #[must_use]
 pub fn display() -> String {
-    display_from_cargo(env!("CARGO_PKG_VERSION"))
+    DISPLAY_VERSION.to_owned()
 }
 
 /// Maps a Cargo version to the display version: `MAJOR.MINOR.PATCH` is

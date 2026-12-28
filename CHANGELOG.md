@@ -2,7 +2,11 @@
 
 vtmux's version is the tmux release it is tested against: `3.8-rc1` is the first release candidate of vtmux for tmux 3.8. `tmux -V` still prints `tmux 3.8a`, so plugins' version checks see tmux; `vtmux -V` prints vtmux's own version.
 
-## Unreleased
+## 3.8a-1
+
+### Added
+
+- **Server debug log (`-v` / `VTMUX_LOG` / `SIGUSR2`).** Pass `-v` when starting the server (writes `./vtmux-server-<pid>.log`) or set `VTMUX_LOG=<path>` (filtered out of `show-environment -g`) to log timestamped incoming keys, key table, prefix-key switches, binding lookups, and dispatched command names. `kill -USR2 <pid>` toggles logging on/off when configured. Off by default with no file created (#9).
 
 ### Changed
 
