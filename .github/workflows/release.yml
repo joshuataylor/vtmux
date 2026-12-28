@@ -102,6 +102,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version=${TAG#v}
+          bash packaging/deb/build-deb.sh "$TAG" "dist/vtmux-$TAG-x86_64-unknown-linux-gnu.tar.gz" dist
+          bash packaging/deb/build-deb.sh "$TAG" "dist/vtmux-$TAG-aarch64-unknown-linux-gnu.tar.gz" dist
           cd dist
           cat ./*.sha256 >SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -122,4 +124,171 @@ jobs:
           # the latest published release.
           gh release create "$TAG" --verify-tag \
             --title "vtmux $version" --notes-file notes.md \
-            ./*.tar.gz SHA256SUMS
+            ./*.tar.gz ./*.deb SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vtmux-release-dist
+          path: |
+            dist/SHA256SUMS
+            dist/*.deb
+          if-no-files-found: error
+
+  publish-homebrew:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vtmux-release-dist
+          path: dist
+      - name: Update martintrojer/homebrew-tap
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping Homebrew tap update."
+            exit 0
+          fi
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/martintrojer/homebrew-tap.git" tap
+          bash packaging/homebrew/render.sh "$TAG" dist/SHA256SUMS tap/Formula/vtmux.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/vtmux.rb
+          if git diff --cached --quiet; then
+            echo "Formula/vtmux.rb unchanged."
+            exit 0
+          fi
+          git commit -m "vtmux ${TAG#v}"
+          git push origin HEAD
+
+  publish-aur:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vtmux-release-dist
+          path: dist
+      - name: Update AUR vtmux-bin
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "AUR_SSH_PRIVATE_KEY not set; skipping AUR update."
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" >~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa aur.archlinux.org >>~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
+          git clone ssh://aur@aur.archlinux.org/vtmux-bin.git aur
+          bash packaging/aur/vtmux-bin/render.sh "$TAG" dist/SHA256SUMS aur
+          cd aur
+          git config user.name "Martin Trojer"
+          git config user.email "martin.trojer@gmail.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR vtmux-bin unchanged."
+            exit 0
+          fi
+          git commit -m "vtmux-bin ${TAG#v}"
+          git push origin HEAD
+
+  publish-apt:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vtmux-release-dist
+          path: dist
+      - name: Update GitHub Pages APT repository
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          APT_REPO_TOKEN: ${{ secrets.APT_REPO_TOKEN }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_KEY_ID: ${{ secrets.APT_GPG_KEY_ID }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          if [ -z "$APT_REPO_TOKEN" ] || [ -z "$APT_GPG_PRIVATE_KEY" ] || [ -z "$APT_GPG_KEY_ID" ]; then
+            echo "APT repo secrets not set; skipping APT repository update."
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils gnupg
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          git clone "https://x-access-token:${APT_REPO_TOKEN}@github.com/martintrojer/apt.git" apt-repo
+          (
+            cd apt-repo
+            if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+              git checkout gh-pages
+            else
+              git checkout --orphan gh-pages
+              git rm -rf . >/dev/null 2>&1 || true
+            fi
+          )
+          bash packaging/deb/update-apt-repo.sh \
+            apt-repo "$APT_GPG_KEY_ID" "https://martintrojer.github.io/apt" \
+            dist/*.deb
+          cd apt-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "APT repository unchanged."
+            exit 0
+          fi
+          git commit -m "Release vtmux ${TAG#v}"
+          git pull --rebase origin gh-pages || true
+          git push origin gh-pages
+
+  publish-copr:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Submit SRPM to Fedora Copr
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          COPR_CONFIG: ${{ secrets.COPR_CONFIG }}
+        run: |
+          if [ -z "$COPR_CONFIG" ]; then
+            echo "COPR_CONFIG not set; skipping Fedora Copr build."
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rpm python3-venv
+          mkdir -p ~/.config rpmbuild/SOURCES rpmbuild/SPECS rpmbuild/SRPMS
+          printf '%s\n' "$COPR_CONFIG" >~/.config/copr
+          chmod 600 ~/.config/copr
+          cp dist/vtmux-"$TAG"-*-unknown-linux-*.tar.gz rpmbuild/SOURCES/
+          bash packaging/copr/render.sh "$TAG" rpmbuild/SPECS/vtmux.spec
+          rpmbuild --define "_topdir $PWD/rpmbuild" -bs rpmbuild/SPECS/vtmux.spec
+          srpm=$(ls rpmbuild/SRPMS/vtmux-*.src.rpm | head -1)
+          python3 -m venv .copr-venv
+          .copr-venv/bin/pip install -q copr-cli
+          .copr-venv/bin/copr-cli build --nowait martintrojer/vtmux "$srpm"

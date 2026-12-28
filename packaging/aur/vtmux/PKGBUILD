@@ -1,0 +1,60 @@
+# Maintainer: Martin Trojer <martin.trojer@gmail.com>
+# Note: libghostty-vt 1.1.0 requires Zig 0.17.x (`build.rs` checks the minor
+# version). If Arch's rolling `zig` package moves ahead of 0.17 before vtmux
+# updates its libghostty-vt pin, use `vtmux-bin` or a versioned `zig017`.
+pkgname=vtmux
+pkgver=3.8a
+pkgrel=1
+_tag="v${pkgver}"
+_ghostty_ver=1.1.0
+pkgdesc="Drop-in tmux 3.8a replacement in Rust on Ghostty's libghostty-vt"
+arch=('x86_64' 'aarch64')
+url="https://github.com/martintrojer/vtmux"
+license=('ISC' 'MIT')
+depends=('glibc')
+makedepends=('cargo' 'git' 'zig>=0.17' 'zig<0.18')
+options=('!lto')
+source=(
+  "${pkgname}-${pkgver}.tar.gz::https://github.com/martintrojer/vtmux/archive/refs/tags/${_tag}.tar.gz"
+  "libghostty-vt-${_ghostty_ver}.tar.gz::https://release.files.ghostty.org/libghostty-vt/${_ghostty_ver}/libghostty-vt-${_ghostty_ver}.tar.gz"
+  "libghostty-vt-${_ghostty_ver}-deps.tar.gz::https://release.files.ghostty.org/libghostty-vt/${_ghostty_ver}/libghostty-vt-${_ghostty_ver}-deps.tar.gz"
+)
+noextract=(
+  "libghostty-vt-${_ghostty_ver}.tar.gz"
+  "libghostty-vt-${_ghostty_ver}-deps.tar.gz"
+)
+sha256sums=(
+  'SKIP'
+  'e6bc7f1299b57c74c61fbf8d8a05cc102974d0a848731dae568bb7a362eee570'
+  'a4165a3ad16193a0740eb77d1b1379d43cfd90f42d42a89bf74ce21794eb5ac8'
+)
+
+prepare() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export GHOSTTY_SOURCE_TARBALL="${srcdir}/libghostty-vt-${_ghostty_ver}.tar.gz"
+  export GHOSTTY_DEPS_TARBALL="${srcdir}/libghostty-vt-${_ghostty_ver}-deps.tar.gz"
+  cargo build --frozen --release --package vtmux
+}
+
+check() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  test "$(target/release/vtmux -V)" = "vtmux ${pkgver}"
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  install -Dm755 "target/release/vtmux" "${pkgdir}/usr/bin/vtmux"
+  install -Dm644 "README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "CHANGELOG.md" "${pkgdir}/usr/share/doc/${pkgname}/CHANGELOG.md"
+  install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "third_party/libghostty-rs/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/libghostty-rs-LICENSE"
+  install -Dm644 "third_party/libghostty-rs/libghostty-vt-sys/LICENSE-ghostty" "${pkgdir}/usr/share/licenses/${pkgname}/ghostty-LICENSE"
+}

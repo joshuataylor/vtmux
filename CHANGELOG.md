@@ -8,6 +8,10 @@ vtmux's version is the tmux release it is tested against: `3.8-rc1` is the first
 
 - **Server debug log (`-v` / `VTMUX_LOG` / `SIGUSR2`).** Pass `-v` when starting the server (writes `./vtmux-server-<pid>.log`) or set `VTMUX_LOG=<path>` (filtered out of `show-environment -g`) to log timestamped incoming keys, key table, prefix-key switches, binding lookups, and dispatched command names. `kill -USR2 <pid>` toggles logging on/off when configured. Off by default with no file created (#9).
 
+### Added
+
+- **Distribution packaging (`packaging/`).** Added packaging definitions, render scripts, and `release.yml` automation for a personal Homebrew tap (`packaging/homebrew/`), Arch AUR (`vtmux-bin` and source `vtmux` in `packaging/aur/`), Debian/Ubuntu `.deb` packages and a GitHub Pages APT repository (`packaging/deb/`), Fedora Copr (`packaging/copr/`), and an upstream-ready `nixpkgs` expression (`packaging/nixpkgs/package.nix`). GitHub Releases now also build and attach `amd64` and `arm64` `.deb` packages alongside the tarballs.
+
 ### Changed
 
 - `set-option` redraws only what changed against each client's last frame instead of the whole screen: an idle client under a status poller that sets `@` options every few seconds no longer gets a full-screen redraw for each one (D-082). Changing `default-terminal`, and `refresh-client`, still redraw everything.

@@ -92,6 +92,12 @@ ln -sf "$(mise which vtmux)" ~/.local/bin/tmux   # optional: be tmux (again afte
 
 On a Linux with glibc older than 2.35 (EL9, Debian 11), take the static build: `mise use -g "github:martintrojer/vtmux[matching=musl]"`. Tarballs are on the [releases page](https://github.com/martintrojer/vtmux/releases).
 
+With Homebrew (macOS 15 or later on Apple silicon, Linux x86_64 and aarch64):
+
+```sh
+brew install martintrojer/tap/vtmux
+```
+
 With cargo (needs Zig 0.17): `cargo install --locked vtmux`. More in [RELEASING.md](https://github.com/martintrojer/vtmux/blob/main/docs/RELEASING.md).
 
 With Nix (Linux and macOS):

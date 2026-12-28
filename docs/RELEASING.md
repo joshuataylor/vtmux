@@ -1,6 +1,6 @@
 # Releasing
 
-A release is a version, a GitHub release with prebuilt tarballs, and the crates on crates.io. Publishing is the owner's call; everything before it can be tried any time.
+A release is a version, a GitHub release with prebuilt tarballs and `.deb` packages, distribution package updates, and the crates on crates.io. Publishing is the owner's call; everything before it can be tried any time.
 
 ## Version
 
@@ -17,11 +17,25 @@ Add the version's section to `CHANGELOG.md`, and the release page's text to `doc
 
 ## GitHub release
 
-Run `scripts/release-tarball.sh x86_64-unknown-linux-gnu v<version>` (`v3.8a`) locally, then push the tag `v<version>`: `.github/workflows/release.yml` builds the tarballs for Linux (x86_64, aarch64; glibc and static musl) and macOS (Apple silicon) and publishes the release with `docs/release-notes/<version>.md` (else the tag's CHANGELOG section) as its notes. `mise use -g github:martintrojer/vtmux` installs from it (the gnu tarball on a glibc host, the default there; the musl one on a musl host or with `[matching=musl]`, for hosts the gnu build won't run on: musl has no NSS, so sssd/LDAP users without nscd may not resolve). A musl tarball builds the same way (`rustup target add x86_64-unknown-linux-musl`; `zig cc` links it); ci.yml's `musl` jobs build both musl tarballs on every push, so a broken static link fails before the tag.
+Run `scripts/release-tarball.sh x86_64-unknown-linux-gnu v<version>` (`v3.8a`) locally, then push the tag `v<version>`: `.github/workflows/release.yml` builds the tarballs for Linux (x86_64, aarch64; glibc and static musl) and macOS (Apple silicon), wraps the Linux glibc tarballs into `amd64` and `arm64` `.deb` packages (`packaging/deb/build-deb.sh`), and publishes the release with `docs/release-notes/<version>.md` (else the tag's CHANGELOG section) as its notes. `mise use -g github:martintrojer/vtmux` installs from it (the gnu tarball on a glibc host, the default there; the musl one on a musl host or with `[matching=musl]`, for hosts the gnu build won't run on: musl has no NSS, so sssd/LDAP users without nscd may not resolve). A musl tarball builds the same way (`rustup target add x86_64-unknown-linux-musl`; `zig cc` links it); ci.yml's `musl` jobs build both musl tarballs on every push, so a broken static link fails before the tag.
+
+## Distribution packages
+
+Packaging files and render scripts live in [`packaging/`](../packaging/README.md). Every package installs `vtmux` alone so it does not conflict with a distribution's `tmux` package; users who want drop-in `tmux` add a symlink.
+
+| Channel | Files | Mode | Automation in `release.yml` (stable tags) |
+|---|---|---|---|
+| **Homebrew tap** (`martintrojer/homebrew-tap`) | `packaging/homebrew/{vtmux.rb,render.sh}` | Prebuilt binary Formula (macOS 15+ arm64, Linux x86_64/arm64) | `publish-homebrew` when `HOMEBREW_TAP_TOKEN` is set |
+| **Arch AUR** (`vtmux-bin`, `vtmux`) | `packaging/aur/vtmux-bin/`, `packaging/aur/vtmux/PKGBUILD` | Prebuilt binary (`vtmux-bin`) and offline-capable source build (`vtmux`, needs Zig 0.17) | `publish-aur` (`vtmux-bin`) when `AUR_SSH_PRIVATE_KEY` is set |
+| **Debian / Ubuntu APT** (`martintrojer/apt`) | `packaging/deb/{build-deb.sh,update-apt-repo.sh}` | `.deb` packages (`amd64`, `arm64`, glibc ≥ 2.35) on GitHub Pages, GPG-signed | `publish-apt` when `APT_REPO_TOKEN`, `APT_GPG_PRIVATE_KEY` and `APT_GPG_KEY_ID` are set |
+| **Fedora Copr** (`martintrojer/vtmux`) | `packaging/copr/{vtmux.spec,render.sh}` | SRPM bundling Linux `gnu` (Fedora, EPEL 10) and `musl` (EPEL 9) tarballs | `publish-copr` when `COPR_CONFIG` is set |
+| **Nix / `nixpkgs`** | `flake.nix`, `packaging/nixpkgs/package.nix` | Source build (`zig_0_17`, offline Ghostty tarballs) | Flake checked by `.github/workflows/nix.yml`; `nixpkgs` updated via PR |
+
+Any downstream job whose secret is unset exits 0 and skips cleanly, so a tag never fails while channels are being brought up. See [`packaging/README.md`](../packaging/README.md) for one-time setup per channel.
 
 ## For packagers
 
-What a distribution package or a security review needs to know. `flake.nix` packages vtmux for Nix (Linux and macOS) using the offline tarball flow below and is checked by `.github/workflows/nix.yml`; there are no other distro packages yet.
+What a distribution package or a security review needs to know. `flake.nix` packages vtmux for Nix (Linux and macOS) using the offline tarball flow below and is checked by `.github/workflows/nix.yml`, and [`packaging/`](../packaging/README.md) holds the definitions for `nixpkgs`, Fedora Copr, Arch AUR, Debian/Ubuntu APT and Homebrew.
 
 - **Sources.** The GitHub release's source archive for the tag, or the crates on crates.io (`cargo vendor` works on either). The release's tarballs are built by `.github/workflows/release.yml` with `scripts/release-tarball.sh` and listed with their SHA-256 in the release's `SHA256SUMS`.
 - **Build.** Rust as pinned in `rust-toolchain.toml` (with the platform's linker) and Zig 0.17 (`mise.toml`), plus curl, tar and git (the build script checks for them). The build script of `vtmux-ghostty-vt-sys` builds libghostty-vt from its release tarballs. Without network, set `GHOSTTY_SOURCE_TARBALL` and `GHOSTTY_DEPS_TARBALL` to local copies of `libghostty-vt-1.1.0.tar.gz` and `libghostty-vt-1.1.0-deps.tar.gz`: their SHA-256s are pinned in `build.rs` and checked before anything is extracted, and Zig builds with `--system` on the deps tarball, so it fetches nothing (`third_party/libghostty-rs/VENDOR.md`).
