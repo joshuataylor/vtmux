@@ -22,6 +22,9 @@ pub struct DebugLog {
     path: PathBuf,
     file: Option<BufWriter<File>>,
     enabled: bool,
+    /// How often [`DebugLog::log`] tried to open `path`.
+    #[cfg(test)]
+    pub(crate) opens: u32,
 }
 
 impl DebugLog {
@@ -32,13 +35,23 @@ impl DebugLog {
             path,
             file: None,
             enabled: true,
+            #[cfg(test)]
+            opens: 0,
         }
     }
 
-    /// Flip the `enabled` flag (SIGUSR2). Returns the new state.
-    pub fn toggle(&mut self) -> bool {
-        self.enabled = !self.enabled;
-        self.enabled
+    /// SIGUSR2: switch between enabled and disabled, logging the
+    /// transition on both sides so a reader sees when a window opened and
+    /// closed. The new state follows the one before the call, so a first
+    /// open failing here ([`DebugLog::log`] disables the log) is not
+    /// undone and retried.
+    pub fn toggle(&mut self) {
+        let was = self.enabled;
+        if was {
+            self.log(format_args!("debug-log disabled"));
+        }
+        self.enabled = !was;
+        self.log(format_args!("debug-log enabled"));
     }
 
     /// Whether writes land in the file.
@@ -61,6 +74,10 @@ impl DebugLog {
             return;
         }
         if self.file.is_none() {
+            #[cfg(test)]
+            {
+                self.opens += 1;
+            }
             let Ok(f) = OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -86,7 +103,7 @@ impl fmt::Debug for DebugLog {
             .field("path", &self.path)
             .field("enabled", &self.enabled)
             .field("open", &self.file.is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -127,10 +144,12 @@ mod tests {
         log.log(format_args!("hello world"));
         assert!(p.exists());
         // Toggle off: writes are dropped.
-        assert!(!log.toggle());
+        log.toggle();
+        assert!(!log.enabled());
         log.log(format_args!("while disabled"));
         // Toggle back on.
-        assert!(log.toggle());
+        log.toggle();
+        assert!(log.enabled());
         log.log(format_args!("back on"));
         drop(log);
         let mut body = String::new();
@@ -141,6 +160,21 @@ mod tests {
         assert!(body.contains("hello world"), "{body}");
         assert!(body.contains("back on"), "{body}");
         assert!(!body.contains("while disabled"), "{body}");
+        assert_eq!(body.matches("debug-log disabled").count(), 1, "{body}");
+        assert_eq!(body.matches("debug-log enabled").count(), 1, "{body}");
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// Each SIGUSR2 tries an unwritable path at most once.
+    #[test]
+    fn toggle_opens_an_unwritable_path_once() {
+        let mut log = DebugLog::new(tmp("missing").join("debug.log"));
+        log.toggle();
+        assert!(!log.enabled());
+        assert_eq!(log.opens, 1);
+        // The next one asks for it again, and fails again.
+        log.toggle();
+        assert!(!log.enabled());
+        assert_eq!(log.opens, 2);
     }
 }

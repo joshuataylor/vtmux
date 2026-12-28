@@ -2471,6 +2471,66 @@ fn signals_follow_tmux() {
     }
 }
 
+/// The `vtmux-server-*.log` files in `dir`.
+fn server_logs(dir: &Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("vtmux-server-"))
+        .collect()
+}
+
+/// `-v` names the debug log after the server (`#{pid}`), not the client
+/// that started it (GitHub issue #9). The file is opened at the first
+/// entry, here SIGUSR2's.
+#[test]
+fn verbose_log_is_named_after_the_server() {
+    let w = World::new(&vtmux_bin());
+    let out = w
+        .command(&["-v", "new", "-d", "-s", "a"])
+        .env_remove("VTMUX_LOG")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let pid = w.run(&["display", "-p", "#{pid}"]).stdout.trim().to_owned();
+    assert!(pid.parse::<u32>().is_ok(), "{pid:?}");
+    let killed = Command::new(common::program("kill"))
+        .args(["-USR2", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    common::wait("the debug log", || !server_logs(w.dir()).is_empty());
+    assert_eq!(server_logs(w.dir()), [format!("vtmux-server-{pid}.log")]);
+}
+
+/// `VTMUX_LOG` is for the server alone: it is not in the global
+/// environment, unlike the client's other variables, and it wins over
+/// `-v`'s default path.
+#[test]
+fn vtmux_log_stays_out_of_the_environment() {
+    let w = World::new(&vtmux_bin());
+    let log = w.dir().join("debug.log");
+    let out = w
+        .command(&["-v", "new", "-d", "-s", "a"])
+        .env("VTMUX_LOG", &log)
+        .env("VTMUX_LOG_CONTROL", "kept")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let env = w.run(&["show-environment", "-g"]);
+    assert_eq!(env.code, 0, "{env:?}");
+    assert!(env.stdout.contains("VTMUX_LOG_CONTROL=kept"), "{env:?}");
+    assert!(!env.stdout.contains("VTMUX_LOG="), "{env:?}");
+    let pid = w.run(&["display", "-p", "#{pid}"]).stdout.trim().to_owned();
+    let killed = Command::new(common::program("kill"))
+        .args(["-USR2", &pid])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    common::wait("the debug log", || log.exists());
+    assert_eq!(server_logs(w.dir()), Vec::<String>::new());
+}
+
 /// split-window, kill-pane, select-pane, last-pane and list-panes on an
 /// 80x24 window, against the reference: geometry and pane order after
 /// -h/-v/-b/-f/-l/-p splits, `-P`/`-F`, the active and last-used panes,

@@ -184,7 +184,10 @@ impl Server {
     /// activity update. `true` when the key was taken by the tables (a
     /// binding ran, or the prefix or a table switch swallowed it); `false`
     /// when it goes to the pane.
-    #[expect(clippy::too_many_lines, reason = "the key table walk, prefix timeout, repeat and debug-log entries belong together; splitting would lose the control flow")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the key table walk, prefix timeout, repeat and debug-log entries belong together; splitting would lose the control flow"
+    )]
     pub(crate) fn handle_key(
         &mut self,
         id: ClientId,
@@ -228,6 +231,13 @@ impl Server {
                 && table != "prefix"
             {
                 self.set_key_table(id, Some("prefix"));
+                crate::debug_log::log!(
+                    self,
+                    "prefix client={} key={:?} table={} -> prefix",
+                    id.0,
+                    key,
+                    table
+                );
                 return true;
             }
             let was_repeating = self.clients[&id].keys.repeating;
@@ -363,7 +373,12 @@ impl Server {
             id.0,
             key,
             repeat,
-            commands.calls.len()
+            commands
+                .calls
+                .iter()
+                .map(|c| c.entry.name)
+                .collect::<Vec<_>>()
+                .join(",")
         );
         let Some(c) = self.clients.get(&id) else {
             return;

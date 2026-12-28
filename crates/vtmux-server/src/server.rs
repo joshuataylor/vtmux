@@ -1050,9 +1050,7 @@ fn global_environ(config: &ServerConfig) -> Environ {
             .environ
             .iter()
             .filter(|(k, _)| {
-                !k.starts_with("VTMUX_TEST_")
-                    && k != crate::environ::TOKEN_VAR
-                    && k != "VTMUX_LOG"
+                !k.starts_with("VTMUX_TEST_") && k != crate::environ::TOKEN_VAR && k != "VTMUX_LOG"
             })
             .cloned(),
     );
@@ -1122,7 +1120,10 @@ impl Server {
             focus_scans: 0,
             next_client: 0,
             cmd_number: 0,
-            debug_log: config.debug_log.clone().map(crate::debug_log::DebugLog::new),
+            debug_log: config
+                .debug_log
+                .clone()
+                .map(crate::debug_log::DebugLog::new),
             config,
             config_loaded: false,
             cfg_finished: false,
@@ -6969,16 +6970,7 @@ impl Server {
     /// no log, this is a no-op.
     fn toggle_debug_log(&mut self) {
         if let Some(log) = self.debug_log.as_mut() {
-            // Log the transition on both sides so a reader sees exactly
-            // when a window opened and closed.
-            let was = log.enabled();
-            if was {
-                log.log(format_args!("debug-log disabled"));
-            }
-            let now = log.toggle();
-            if now {
-                log.log(format_args!("debug-log enabled"));
-            }
+            log.toggle();
         }
     }
 
@@ -9965,7 +9957,19 @@ mod tests {
             &["new-session", "-d", "-s", "s", "cat", "-"],
         );
         // Rebind F5 to a readonly command that is safe to dispatch.
-        st::ok(&mut server, &dir, &["bind", "-n", "F5", "display-message", "hi"]);
+        st::ok(
+            &mut server,
+            &dir,
+            &[
+                "bind",
+                "-n",
+                "F5",
+                "display-message",
+                "hi",
+                "\\;",
+                "refresh-client",
+            ],
+        );
         let (term, _peer) = st::attach(&mut server, &dir, "s", &[]);
         let key = crate::keys::Key {
             base: crate::keys::Base::Named(crate::keys::Named::F(5)),
@@ -9980,12 +9984,35 @@ mod tests {
             None,
         );
         server.cmdq_process();
+        // The prefix key returns before any binding is looked up.
+        let prefix = crate::keys::Key {
+            base: crate::keys::Base::Char('b'),
+            ctrl: true,
+            meta: false,
+            shift: false,
+            esc_prefix: false,
+        };
+        server.handle_key0(
+            term,
+            crate::key_dispatch::KeyKind::Key(prefix, b"\x02".to_vec()),
+            None,
+        );
+        server.cmdq_process();
         // Flush: drop the log so BufWriter writes out.
         drop(server.debug_log.take());
         let body = std::fs::read_to_string(&log_path).unwrap();
         assert!(body.contains("key "), "no key entry: {body}");
         assert!(body.contains("bind "), "no bind entry: {body}");
-        assert!(body.contains("dispatch "), "no dispatch entry: {body}");
+        let dispatch = body.lines().find(|l| l.contains(" dispatch "));
+        assert!(
+            dispatch.is_some_and(|l| l.ends_with("commands=display-message,refresh-client")),
+            "no dispatch entry with the command names: {body}"
+        );
+        assert!(
+            body.lines()
+                .any(|l| l.contains(" prefix client=") && l.ends_with("table=root -> prefix")),
+            "no prefix switch entry: {body}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
