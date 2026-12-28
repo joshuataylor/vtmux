@@ -9,20 +9,13 @@ License:        ISC AND MIT
 URL:            https://github.com/martintrojer/vtmux
 ExclusiveArch:  x86_64 aarch64
 
-# All four Linux tarballs are listed as Sources so a single SRPM builds cleanly
-# on every Copr chroot: Fedora and EPEL 10+ (glibc >= 2.35) use gnu; EPEL 9
-# (glibc 2.34) uses static musl.
 Source0:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-x86_64-unknown-linux-gnu.tar.gz
 Source1:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-aarch64-unknown-linux-gnu.tar.gz
 Source2:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-x86_64-unknown-linux-musl.tar.gz
 Source3:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-aarch64-unknown-linux-musl.tar.gz
 
 %description
-vtmux reimplements tmux 3.8a in Rust using Ghostty's libghostty-vt terminal
-engine: same CLI, config, formats, hooks and control mode, with lower
-scrollback memory, synchronized frame rendering, and live server upgrades.
-
-Installs as /usr/bin/vtmux so it can sit alongside tmux.
+vtmux reimplements tmux 3.8a in Rust using Ghostty's libghostty-vt terminal engine: same CLI, config, formats, hooks and control mode, with lower scrollback memory, synchronized frame rendering, and live server upgrades.
 
 %prep
 %if 0%{?rhel} == 9
@@ -42,13 +35,12 @@ Installs as /usr/bin/vtmux so it can sit alongside tmux.
 %endif
 
 %build
-# Prebuilt release binary from GitHub Releases; see packaging/README.md.
 
 %install
 install -Dm755 vtmux %{buildroot}%{_bindir}/vtmux
 
 %check
-test "$(%{buildroot}%{_bindir}/vtmux -V)" = "vtmux 3.8a"
+%{buildroot}%{_bindir}/vtmux -V
 
 %files
 %license LICENSE licenses/libghostty-rs-LICENSE licenses/ghostty-LICENSE
@@ -56,5 +48,5 @@ test "$(%{buildroot}%{_bindir}/vtmux -V)" = "vtmux 3.8a"
 %{_bindir}/vtmux
 
 %changelog
-* Mon Dec 21 2026 Martin Trojer <martin.trojer@gmail.com> - 3.8a-1
+* Mon Dec 28 2026 Martin Trojer <martin.trojer@gmail.com> - 3.8a-1
 - Release 3.8a

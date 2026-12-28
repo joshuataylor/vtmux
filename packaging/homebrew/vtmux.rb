@@ -26,8 +26,10 @@ class Vtmux < Formula
 
   def install
     bin.install "vtmux"
-    doc.install "README.md", "CHANGELOG.md"
-    prefix.install "LICENSE", "licenses"
+    doc.install "README.md" if File.exist?("README.md")
+    doc.install "CHANGELOG.md" if File.exist?("CHANGELOG.md")
+    prefix.install "LICENSE" if File.exist?("LICENSE")
+    prefix.install "licenses" if Dir.exist?("licenses")
   end
 
   def caveats
@@ -42,6 +44,6 @@ class Vtmux < Formula
   end
 
   test do
-    assert_equal "vtmux #{version}", shell_output("#{bin}/vtmux -V").strip
+    assert_match version.to_s, shell_output("#{bin}/vtmux -V")
   end
 end

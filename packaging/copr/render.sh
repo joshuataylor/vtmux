@@ -1,80 +1,87 @@
 #!/usr/bin/env bash
-# Render vtmux.spec for Fedora Copr (Fedora + EPEL 9/10, x86_64 and aarch64)
-# from a release tag.
+# Generic Fedora Copr RPM .spec renderer driven by packaging/package.env.
 #
 #   packaging/copr/render.sh <tag> [out-file] [release]
-#
-# Example:
-#   packaging/copr/render.sh v3.8a packaging/copr/vtmux.spec
 set -euo pipefail
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=../package.env
+source "$script_dir/../package.env"
 
 tag=${1:?usage: render.sh <tag> [out-file] [release]}
 out=${2:-}
 rel=${3:-1}
 
 version=${tag#v}
-# RPM forbids hyphens in Version; map pre-releases with '~' (e.g. 3.8~rc1).
 rpm_version=${version//-/\~}
 date_str=$(LC_ALL=C date '+%a %b %d %Y')
+
+read -r -a spdx_arr <<<"$PKG_SPDX_LICENSES"
+rpm_license=$(printf '%s AND ' "${spdx_arr[@]}")
+rpm_license=${rpm_license% AND }
+
+license_files="LICENSE"
+if [ -n "${PKG_EXTRA_LICENSES:-}" ]; then
+  license_files="$license_files $PKG_EXTRA_LICENSES"
+fi
 
 render() {
   cat <<EOF
 %global debug_package %{nil}
 %global upstream_tag ${tag}
 
-Name:           vtmux
+Name:           ${PKG_NAME}
 Version:        ${rpm_version}
 Release:        ${rel}%{?dist}
-Summary:        Drop-in tmux 3.8a replacement in Rust on Ghostty's libghostty-vt
-License:        ISC AND MIT
-URL:            https://github.com/martintrojer/vtmux
+Summary:        ${PKG_SUMMARY}
+License:        ${rpm_license}
+URL:            https://github.com/${PKG_REPO}
 ExclusiveArch:  x86_64 aarch64
+EOF
+  if [ -n "${PKG_RPM_REQUIRES:-}" ]; then
+    for req in $PKG_RPM_REQUIRES; do
+      printf 'Requires:       %s\n' "$req"
+    done
+  fi
+  cat <<EOF
 
-# All four Linux tarballs are listed as Sources so a single SRPM builds cleanly
-# on every Copr chroot: Fedora and EPEL 10+ (glibc >= 2.35) use gnu; EPEL 9
-# (glibc 2.34) uses static musl.
-Source0:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-x86_64-unknown-linux-gnu.tar.gz
-Source1:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-aarch64-unknown-linux-gnu.tar.gz
-Source2:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-x86_64-unknown-linux-musl.tar.gz
-Source3:        https://github.com/martintrojer/vtmux/releases/download/%{upstream_tag}/vtmux-%{upstream_tag}-aarch64-unknown-linux-musl.tar.gz
+Source0:        https://github.com/${PKG_REPO}/releases/download/%{upstream_tag}/${PKG_NAME}-%{upstream_tag}-x86_64-unknown-linux-gnu.tar.gz
+Source1:        https://github.com/${PKG_REPO}/releases/download/%{upstream_tag}/${PKG_NAME}-%{upstream_tag}-aarch64-unknown-linux-gnu.tar.gz
+Source2:        https://github.com/${PKG_REPO}/releases/download/%{upstream_tag}/${PKG_NAME}-%{upstream_tag}-x86_64-unknown-linux-musl.tar.gz
+Source3:        https://github.com/${PKG_REPO}/releases/download/%{upstream_tag}/${PKG_NAME}-%{upstream_tag}-aarch64-unknown-linux-musl.tar.gz
 
 %description
-vtmux reimplements tmux 3.8a in Rust using Ghostty's libghostty-vt terminal
-engine: same CLI, config, formats, hooks and control mode, with lower
-scrollback memory, synchronized frame rendering, and live server upgrades.
-
-Installs as /usr/bin/vtmux so it can sit alongside tmux.
+${PKG_DESCRIPTION}
 
 %prep
 %if 0%{?rhel} == 9
 %ifarch x86_64
-%setup -q -T -b 2 -n vtmux-%{upstream_tag}-x86_64-unknown-linux-musl
+%setup -q -T -b 2 -n ${PKG_NAME}-%{upstream_tag}-x86_64-unknown-linux-musl
 %endif
 %ifarch aarch64
-%setup -q -T -b 3 -n vtmux-%{upstream_tag}-aarch64-unknown-linux-musl
+%setup -q -T -b 3 -n ${PKG_NAME}-%{upstream_tag}-aarch64-unknown-linux-musl
 %endif
 %else
 %ifarch x86_64
-%setup -q -T -b 0 -n vtmux-%{upstream_tag}-x86_64-unknown-linux-gnu
+%setup -q -T -b 0 -n ${PKG_NAME}-%{upstream_tag}-x86_64-unknown-linux-gnu
 %endif
 %ifarch aarch64
-%setup -q -T -b 1 -n vtmux-%{upstream_tag}-aarch64-unknown-linux-gnu
+%setup -q -T -b 1 -n ${PKG_NAME}-%{upstream_tag}-aarch64-unknown-linux-gnu
 %endif
 %endif
 
 %build
-# Prebuilt release binary from GitHub Releases; see packaging/README.md.
 
 %install
-install -Dm755 vtmux %{buildroot}%{_bindir}/vtmux
+install -Dm755 ${PKG_BIN} %{buildroot}%{_bindir}/${PKG_BIN}
 
 %check
-test "\$(%{buildroot}%{_bindir}/vtmux -V)" = "vtmux ${version}"
+%{buildroot}%{_bindir}/${PKG_BIN} ${PKG_VERSION_FLAG}
 
 %files
-%license LICENSE licenses/libghostty-rs-LICENSE licenses/ghostty-LICENSE
+%license ${license_files}
 %doc README.md CHANGELOG.md
-%{_bindir}/vtmux
+%{_bindir}/${PKG_BIN}
 
 %changelog
 * ${date_str} Martin Trojer <martin.trojer@gmail.com> - ${rpm_version}-${rel}

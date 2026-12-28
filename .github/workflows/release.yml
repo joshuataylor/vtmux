@@ -195,7 +195,7 @@ jobs:
           ssh-keyscan -t ed25519,rsa aur.archlinux.org >>~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes"
           git clone ssh://aur@aur.archlinux.org/vtmux-bin.git aur
-          bash packaging/aur/vtmux-bin/render.sh "$TAG" dist/SHA256SUMS aur
+          bash packaging/aur/render-bin.sh "$TAG" dist/SHA256SUMS aur
           cd aur
           git config user.name "Martin Trojer"
           git config user.email "martin.trojer@gmail.com"

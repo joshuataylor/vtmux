@@ -20,7 +20,7 @@ Packaging definitions and release scripts for `vtmux`. Every package installs `/
 
 - **Current AUR status (Dec 2026):** New AUR account registrations have been closed since the June 2026 malicious-packages incident, so automated AUR publishing requires an existing AUR account. `vtmux-bin` is already maintained on the AUR by a community member (`Dominiquini`, currently at `3.8-3` as of 2026-11-26).
 - **Files:**
-  - `packaging/aur/vtmux-bin/{PKGBUILD,.SRCINFO,render.sh}` — prebuilt binary (`x86_64`, `aarch64`), usable directly via `makepkg -si`, for co-maintaining `vtmux-bin`, or for building `.pkg.tar.zst` for a self-hosted Pacman repo.
+  - `packaging/aur/render-bin.sh` and `packaging/aur/vtmux-bin/{PKGBUILD,.SRCINFO}` — prebuilt binary (`x86_64`, `aarch64`), usable directly via `makepkg -si`, for co-maintaining `vtmux-bin`, or for building `.pkg.tar.zst` for a self-hosted Pacman repo.
   - `packaging/aur/vtmux/PKGBUILD` — source build (`noextract` Ghostty tarballs, offline `cargo build --frozen`). Requires Zig 0.17.x (`zig>=0.17`, `zig<0.18`); if Arch's rolling `zig` moves past 0.17 before vtmux bumps its `libghostty-vt` pin, use `vtmux-bin`.
 - **CI automation (`publish-aur`):** Skips cleanly while `AUR_SSH_PRIVATE_KEY` is unset. If you later gain co-maintainer access on `vtmux-bin` (or publish another package under an AUR account), register an SSH key on [aur.archlinux.org](https://aur.archlinux.org/) and set `AUR_SSH_PRIVATE_KEY`.
 - **Alternative while AUR signups are closed:** Arch users can build locally from `packaging/aur/vtmux-bin/PKGBUILD` with `makepkg -si`, or install from a self-hosted Pacman repo if one is published.

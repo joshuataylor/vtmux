@@ -1,0 +1,6 @@
+vtmux installs as `vtmux` so it can sit alongside tmux.
+To use it as a drop-in `tmux` replacement, symlink it on your PATH:
+  ln -sf "#{opt_bin}/vtmux" /usr/local/bin/tmux
+
+After `brew upgrade vtmux`, live-upgrade a running server with:
+  vtmux vtmux-upgrade -b "#{opt_bin}/vtmux"
