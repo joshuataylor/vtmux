@@ -118,14 +118,15 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        stage: ["lint,ghostty-zig", test, "regress,replay-upgrade-1", replay, replay-upgrade-3]
+        stage: ["lint,ghostty-zig", test, "regress,replay-upgrade-1", "replay,replay-upgrade-3"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
         with:
           reference-tmux: ${{ !startsWith(matrix.stage, 'lint') }}
-          cache-key: ${{ startsWith(matrix.stage, 'lint') && 'lint' || (startsWith(matrix.stage, 'regress') || startsWith(matrix.stage, 'replay-')) && 'replay' || matrix.stage }}
+          cache-key: ${{ startsWith(matrix.stage, 'lint') && 'lint' || (startsWith(matrix.stage, 'regress') || startsWith(matrix.stage, 'replay')) && 'replay' || matrix.stage }}
       # The live-upgrade tests from and back to 3.8-beta3 need its release
       # binary; without VTMUX_BETA3_BINARY they skip (and say so).
       - name: vtmux 3.8-beta3 for the upgrade tests
