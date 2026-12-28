@@ -129,6 +129,9 @@
         "wait_for": "on"
       },
       {
+        "settle": {}
+      },
+      {
         "keys": "\u001b[?997;2n\u001b]11;rgb:eeee/eeee/eeee\u001b\\"
       },
       {
@@ -256,7 +259,7 @@
       }
     },
     {
-      "step": 18,
+      "step": 19,
       "observation": {
         "kind": "cli",
         "stdout": "",
@@ -265,7 +268,7 @@
       }
     },
     {
-      "step": 19,
+      "step": 20,
       "observation": {
         "kind": "cli",
         "stdout": "^[[?997;1n\n^[[?997;2n\n",
@@ -274,7 +277,7 @@
       }
     },
     {
-      "step": 20,
+      "step": 21,
       "observation": {
         "kind": "cli",
         "stdout": "[light] [light]\n",
