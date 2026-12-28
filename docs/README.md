@@ -40,7 +40,7 @@ From the main spec's *Key decisions*. The spec has the reasons; a change that co
 | D18 | Rust 2024, stable pinned, clippy pedantic, Zig pinned through mise |
 | D19 | Public repo from the design stage; no announcement before M2 |
 | D20 | Socket dir follows the invoked name: `tmux-UID` as `tmux`, `vtmux-UID` as `vtmux` |
-| D21 | `tmux -V` prints `tmux 3.8a`; `#{vtmux_version}` and `VTMUX_VERSION` identify vtmux (amended by D25) |
+| D21 | `tmux -V` prints `tmux 3.8a`; `#{vtmux_version}` identifies vtmux (amended by D25) |
 | D22 | Grid divergences don't block M1; they are recorded as Deferred |
 | D23 | The focus ring paper-cut fix; superseded by D26 and removed 2026-11-06 |
 | D24 | The pitch: "Drop-in tmux replacement. Modern stack. Better rendering. Live upgrades."; speed and memory claimed only with published numbers |
