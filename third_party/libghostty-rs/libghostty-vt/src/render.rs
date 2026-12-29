@@ -635,6 +635,24 @@ impl RowIteration<'_, '_> {
         self.get(ffi::RenderStateRowData::RAW).map(Row)
     }
 
+    /// The raw cells of the current row, one per column: the values
+    /// [`CellIteration::raw_cell`] gives, in one call. (vtmux: `vtmux-vt`
+    /// reads a screen row from them.)
+    ///
+    /// The slice is Ghostty's own memory, valid until the render state is
+    /// next updated; it borrows the iteration, which borrows the snapshot.
+    pub fn raw_cells(&self) -> Result<&[Cell]> {
+        let view: ffi::CellsView = self.get(ffi::RenderStateRowData::CELLS_RAW)?;
+        if view.ptr.is_null() || view.len == 0 {
+            return Ok(&[]);
+        }
+        // SAFETY: Ghostty returned `len` cells at `ptr`, which live in the
+        // render state until its next update, and that needs the snapshot
+        // this iteration borrows to have ended. `Cell` is
+        // `repr(transparent)` over `ffi::Cell`.
+        Ok(unsafe { std::slice::from_raw_parts(view.ptr.cast::<Cell>(), view.len) })
+    }
+
     /// Set dirty state for the current row.
     pub fn set_dirty(&self, dirty: bool) -> Result<()> {
         self.set(ffi::RenderStateRowOption::DIRTY, &dirty)
@@ -1013,5 +1031,37 @@ mod tests {
             .unwrap();
 
         assert!(state.update(&terminal).unwrap().dirty().is_ok());
+    }
+
+    /// `RowIteration::raw_cells` gives each row's cells as
+    /// `CellIteration::raw_cell` does, one per column.
+    #[test]
+    fn raw_cells_match_the_cells_read_one_by_one() {
+        let mut terminal = Terminal::new(Options {
+            cols: 8,
+            rows: 3,
+            max_scrollback: 0,
+        })
+        .unwrap();
+        terminal.vt_write("a\x1b[1;31mb\x1b[m\u{4e2d}\r\n\x1b[44m\x1b[K".as_bytes());
+        let mut state = RenderState::new().unwrap();
+        let mut rows = RowIterator::new().unwrap();
+        let mut cells = CellIterator::new().unwrap();
+        let snapshot = state.update(&terminal).unwrap();
+        let mut row_iter = rows.update(&snapshot).unwrap();
+        let mut seen = 0;
+        while let Some(row) = row_iter.next() {
+            let raw = row.raw_cells().unwrap();
+            assert_eq!(raw.len(), 8);
+            let mut cell_iter = cells.update(row).unwrap();
+            let mut x = 0;
+            while let Some(cell) = cell_iter.next() {
+                assert_eq!(raw[x], cell.raw_cell().unwrap(), "row {seen} cell {x}");
+                x += 1;
+            }
+            assert_eq!(x, raw.len());
+            seen += 1;
+        }
+        assert_eq!(seen, 3);
     }
 }

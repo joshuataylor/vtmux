@@ -1,13 +1,14 @@
 //! Owned, renderable copy of a pane's visible grid.
 
 use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RenderState, RowIterator};
-use libghostty_vt::screen::{CellContentTag, CellWide};
+use libghostty_vt::screen::{Cell as RawCell, CellContentTag, CellWide};
 use libghostty_vt::style::{self, StyleColor};
 
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::capture::CellBits;
 use crate::link::Link;
 use crate::term::PaneTerm;
 use crate::text::CellText;
@@ -367,13 +368,11 @@ impl ScreenView {
                 let mut row_changed = view.wrapped[y] != wrapped;
                 view.wrapped[y] = wrapped;
                 let mut cell_iter = cells.update(row).expect("cell iteration");
-                let mut x = 0;
-                while let Some(cell) = cell_iter.next() {
-                    let Some(slot) = line.get_mut(x) else { break };
-                    let at = (x, y);
-                    row_changed |= read_cell(cell, slot, &mut scratch, || term.drawn_link(at));
-                    x += 1;
-                }
+                let link_at = |x| term.drawn_link((x, y));
+                row_changed |= match row.raw_cells() {
+                    Ok(raw) => read_row(raw, &mut cell_iter, line, &mut scratch, link_at),
+                    Err(_) => read_row_by_cell(&mut cell_iter, line, &mut scratch, link_at),
+                };
                 if row_changed {
                     self.rows[y] = stamp;
                     changed = true;
@@ -397,6 +396,106 @@ fn update_cursor(view: &mut Rc<Snapshot>, snap: &libghostty_vt::render::Snapshot
     view.cursor = cursor;
     view.cursor_visible = cursor_visible;
     true
+}
+
+/// Read a row into `slots` from its cells' bits `raw`
+/// ([`libghostty_vt::render::RowIteration::raw_cells`]); whether a cell
+/// changed. A call into Ghostty for each cell is the dear part of reading
+/// a screen, so `cells` is moved to a cell only for what the bits do not
+/// hold: a style, once per run of cells of one style, and a cluster's
+/// text. `link_at` reads the link of a cell that has one.
+fn read_row(
+    raw: &[RawCell],
+    cells: &mut CellIteration<'_, '_>,
+    slots: &mut [Cell],
+    scratch: &mut String,
+    mut link_at: impl FnMut(usize) -> Option<Arc<Link>>,
+) -> bool {
+    // The last style looked up, by its id in the row's page, as
+    // `capture.rs` `read_cells_into` keeps it.
+    let mut last_style: Option<(u32, Style)> = None;
+    let mut changed = false;
+    for (x, (slot, raw)) in slots.iter_mut().zip(raw).enumerate() {
+        let bits = CellBits(raw.bits());
+        if bits.0 == 0 {
+            // Most of a row: a blank nothing wrote.
+            changed |= store(slot, "", 1, Style::default(), false, None);
+            continue;
+        }
+        let col = u16::try_from(x).unwrap_or(u16::MAX);
+        let mut style = if bits.has_styling() {
+            let id = bits.style_id();
+            match last_style {
+                Some((last, style)) if last == id => style,
+                _ => {
+                    let style = cells
+                        .select(col)
+                        .and_then(|()| cells.style())
+                        .map(Style::from)
+                        .unwrap_or_default();
+                    last_style = Some((id, style));
+                    style
+                }
+            }
+        } else {
+            Style::default()
+        };
+        let mut utf8 = [0; 4];
+        let text: &str = match bits.content_tag() {
+            CellContentTag::Codepoint => match char::from_u32(bits.codepoint()) {
+                Some(c) if c != '\0' => c.encode_utf8(&mut utf8),
+                _ => "",
+            },
+            CellContentTag::CodepointGrapheme => {
+                scratch.clear();
+                if cells.select(col).is_ok() {
+                    let _ = cells.graphemes_utf8(scratch);
+                }
+                scratch
+            }
+            // A cell erased with a background has no text and carries the
+            // colour in its content tag instead of its style.
+            CellContentTag::BgColorPalette => {
+                style.bg = Color::Palette(bits.palette()).in_form(bits.palette_256());
+                ""
+            }
+            CellContentTag::BgColorRgb => {
+                let (r, g, b) = bits.rgb();
+                style.bg = Color::Rgb(r, g, b);
+                ""
+            }
+        };
+        let width = match bits.wide() {
+            CellWide::Wide => 2,
+            CellWide::SpacerTail => 0,
+            _ => 1,
+        };
+        let link = if bits.has_hyperlink() {
+            link_at(x)
+        } else {
+            None
+        };
+        changed |= store(slot, text, width, style, bits.is_protected(), link);
+    }
+    changed
+}
+
+/// [`read_row`] through Ghostty's getters, a few calls for each cell: for
+/// a row whose raw cells do not read.
+fn read_row_by_cell(
+    cells: &mut CellIteration<'_, '_>,
+    slots: &mut [Cell],
+    scratch: &mut String,
+    mut link_at: impl FnMut(usize) -> Option<Arc<Link>>,
+) -> bool {
+    let mut changed = false;
+    let mut x = 0;
+    while let Some(cell) = cells.next() {
+        let Some(slot) = slots.get_mut(x) else { break };
+        changed |= read_cell(cell, slot, scratch, || link_at(x));
+        x += 1;
+    }
+    changed
 }
 
 /// Read one cell into `slot`, reusing its text buffer; whether it changed.
@@ -447,14 +546,27 @@ fn read_cell(
     let link = if linked { link() } else { None };
     scratch.clear();
     let _ = cell.graphemes_utf8(scratch);
+    store(slot, scratch, width, style, acs, link)
+}
+
+/// Put a cell read from Ghostty in `slot`, reusing its text buffer;
+/// whether it changed.
+fn store(
+    slot: &mut Cell,
+    text: &str,
+    width: u8,
+    style: Style,
+    acs: bool,
+    link: Option<Arc<Link>>,
+) -> bool {
     let changed = slot.width != width
         || slot.style != style
         || slot.acs != acs
         || slot.link != link
         || slot.tab
-        || slot.text != *scratch;
+        || slot.text != *text;
     if changed {
-        slot.text = CellText::from(scratch.as_str());
+        slot.text = CellText::from(text);
         slot.width = width;
         slot.style = style;
         slot.acs = acs;
@@ -482,6 +594,101 @@ mod tests {
         assert_ne!(s.cell(2, 0).unwrap().style, Style::default());
         assert_eq!(s.cell(3, 0).unwrap().style, Style::default());
         assert_eq!(s.cell(5, 1).unwrap().style, Style::default());
+    }
+
+    /// A row read from its cells' bits ([`read_row`]) is the row the
+    /// getters read ([`read_row_by_cell`]), over cells of each kind: text,
+    /// a cluster, palette and RGB colour-only blanks, wide characters and
+    /// their spacers, DECSCA protection, a link, a tab, and runs of one
+    /// style and of changing ones. Both write over whatever a slot held.
+    #[test]
+    fn a_row_read_from_its_bits_matches_the_getters() {
+        let mut t = PaneTerm::new(8, 8, 100);
+        t.feed(
+            "a\x1b[1;31mb\x1b[m\u{e9}e\u{301}\x1b[44m\x1b[K\x1b[m\r\n\x1b[48;2;1;2;3m\x1b[K\x1b[mab\r\nabcdefg\u{4e2d}\r\n\
+             \x1b(0q\x1b(B\x1b]8;;http://a/\x1b\\L\x1b]8;;\x1b\\\tx\r\n\x1b[48;5;200m\x1b[2K\x1b[m\u{1f600}\r\n\
+             \x1b[1mab\x1b[31mcd\x1b[mef\x1b[1;31mgh"
+                .as_bytes(),
+        );
+        let junk = || Cell {
+            text: "stale".into(),
+            width: 2,
+            acs: true,
+            tab: true,
+            ..Cell::default()
+        };
+        let mut state = RenderState::new().unwrap();
+        let mut rows = RowIterator::new().unwrap();
+        let mut cells = CellIterator::new().unwrap();
+        let snap = state.update(&t.term).unwrap();
+        let mut row_iter = rows.update(&snap).unwrap();
+        let mut scratch = String::new();
+        let (mut y, mut all) = (0, Vec::new());
+        while let Some(row) = row_iter.next() {
+            let link_at = |x| t.drawn_link((x, y));
+            let raw = row.raw_cells().unwrap();
+            assert_eq!(raw.len(), 8, "row {y}");
+            let mut from_bits: Vec<Cell> = (0..8).map(|_| junk()).collect();
+            let mut cell_iter = cells.update(row).unwrap();
+            assert!(read_row(
+                raw,
+                &mut cell_iter,
+                &mut from_bits,
+                &mut scratch,
+                link_at
+            ));
+            let mut by_cell: Vec<Cell> = (0..8).map(|_| junk()).collect();
+            let mut cell_iter = cells.update(row).unwrap();
+            assert!(read_row_by_cell(
+                &mut cell_iter,
+                &mut by_cell,
+                &mut scratch,
+                link_at
+            ));
+            assert_eq!(from_bits, by_cell, "row {y}");
+            // Read again, nothing changes.
+            let mut cell_iter = cells.update(row).unwrap();
+            assert!(
+                !read_row(raw, &mut cell_iter, &mut from_bits, &mut scratch, link_at),
+                "row {y}"
+            );
+            assert_eq!(from_bits, by_cell, "row {y} read twice");
+            all.extend(from_bits);
+            y += 1;
+        }
+        assert_eq!(y, 8);
+        let any = |f: &dyn Fn(&Cell) -> bool| all.iter().any(f);
+        assert!(any(&|c| c.text.as_str().chars().count() == 2), "a cluster");
+        assert!(any(&|c| c.width == 2) && any(&|c| c.width == 0), "wide");
+        assert!(any(&|c| c.acs), "line drawing");
+        assert!(any(&|c| c.link.is_some()), "a link");
+        assert!(any(&|c| c.style.bg == Color::Rgb(1, 2, 3)), "an RGB blank");
+        assert!(
+            any(&|c| c.text.is_empty() && c.style.bg == Color::Palette(4)),
+            "a palette blank"
+        );
+        assert!(
+            any(&|c| c.text.is_empty() && c.style.bg == Color::Palette(200)),
+            "a 256-colour blank"
+        );
+        let run: Vec<_> = all[48..56]
+            .iter()
+            .map(|c| (c.style.bold, c.style.fg))
+            .collect();
+        let (red, none) = (Color::Palette(1), Color::Default);
+        assert_eq!(
+            run,
+            [
+                (true, none),
+                (true, none),
+                (true, red),
+                (true, red),
+                (false, none),
+                (false, none),
+                (true, red),
+                (true, red)
+            ]
+        );
     }
 
     #[test]

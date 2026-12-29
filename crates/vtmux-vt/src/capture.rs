@@ -1809,7 +1809,7 @@ fn read_cells_into(
         };
         // Most cells are unstyled: skip the style lookup for them.
         let mut style = if styled && cell.has_styling() {
-            let id = cell.field(26, 16);
+            let id = cell.style_id();
             match last_style {
                 Some((last, style)) if last == id => style,
                 _ => {
@@ -2008,14 +2008,14 @@ fn cell_styles(
 /// is followed by its `palette_256` bit (patch 0010). The test
 /// `cell_bits_match_the_getters` holds it to the getters.
 #[derive(Clone, Copy)]
-struct CellBits(u64);
+pub(crate) struct CellBits(pub(crate) u64);
 
 impl CellBits {
     fn field(self, shift: u32, bits: u32) -> u32 {
         u32::try_from((self.0 >> shift) & ((1 << bits) - 1)).expect("masked to 24 bits")
     }
 
-    fn content_tag(self) -> CellContentTag {
+    pub(crate) fn content_tag(self) -> CellContentTag {
         match self.field(0, 2) {
             0 => CellContentTag::Codepoint,
             1 => CellContentTag::CodepointGrapheme,
@@ -2025,23 +2025,23 @@ impl CellBits {
     }
 
     /// `Cell.codepoint()`: 0 for a colour-only cell.
-    fn codepoint(self) -> u32 {
+    pub(crate) fn codepoint(self) -> u32 {
         match self.content_tag() {
             CellContentTag::Codepoint | CellContentTag::CodepointGrapheme => self.field(2, 21),
             _ => 0,
         }
     }
 
-    fn palette(self) -> u8 {
+    pub(crate) fn palette(self) -> u8 {
         self.byte(2)
     }
 
     /// The `palette_256` bit after the palette index (patch 0010).
-    fn palette_256(self) -> bool {
+    pub(crate) fn palette_256(self) -> bool {
         self.field(10, 1) != 0
     }
 
-    fn rgb(self) -> (u8, u8, u8) {
+    pub(crate) fn rgb(self) -> (u8, u8, u8) {
         (self.byte(2), self.byte(10), self.byte(18))
     }
 
@@ -2049,11 +2049,16 @@ impl CellBits {
         u8::try_from(self.field(shift, 8)).expect("masked to 8 bits")
     }
 
-    fn has_styling(self) -> bool {
-        self.field(26, 16) != 0
+    pub(crate) fn has_styling(self) -> bool {
+        self.style_id() != 0
     }
 
-    fn wide(self) -> CellWide {
+    /// The cell's style, as its id in the row's page; 0 is the default.
+    pub(crate) fn style_id(self) -> u32 {
+        self.field(26, 16)
+    }
+
+    pub(crate) fn wide(self) -> CellWide {
         match self.field(42, 2) {
             0 => CellWide::Narrow,
             1 => CellWide::Wide,
@@ -2062,15 +2067,15 @@ impl CellBits {
         }
     }
 
-    fn is_protected(self) -> bool {
+    pub(crate) fn is_protected(self) -> bool {
         self.field(44, 1) != 0
     }
 
-    fn has_hyperlink(self) -> bool {
+    pub(crate) fn has_hyperlink(self) -> bool {
         self.field(45, 1) != 0
     }
 
-    fn tab(self) -> u8 {
+    pub(crate) fn tab(self) -> u8 {
         self.byte(48)
     }
 

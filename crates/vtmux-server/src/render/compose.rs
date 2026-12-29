@@ -331,7 +331,19 @@ pub fn compose_cached(
             .as_ref()
             .is_some_and(|k| k.matches(d, theme, cols, rows));
     if !same {
-        cache.rows.clear();
+        if cache.key.as_ref().is_some_and(|k| k.size.0 == cols) {
+            // A row of the same width keeps its cells' buffers (a window
+            // switch composes every row): it is composed again, and
+            // `compose_row` writes only the scene's columns of it.
+            cache.rows.truncate(usize::from(rows));
+            let past = usize::from(scene.cols.min(cols));
+            for row in &mut cache.rows {
+                row.sig = None;
+                row.cells[past..].fill(Cell::default());
+            }
+        } else {
+            cache.rows.clear();
+        }
         cache.scene = Some(Rc::clone(scene));
         cache.key = Some(DrawKey::of(d, theme.clone(), cols, rows));
     }
@@ -1535,6 +1547,72 @@ mod tests {
                 !compose_cached(&mut cache, &scene, &draw, &theme, 20, 4),
                 "step {i}: nothing new"
             );
+        }
+    }
+
+    /// A cache that composed another scene composes what a new cache does.
+    /// It keeps its rows while the width stays, and none shows what it
+    /// held: with fewer rows, a scene narrower than the client, another
+    /// theme, another active pane, and another width. Every row is a new
+    /// composition, so no screen row tagged with an old one is kept.
+    #[test]
+    fn a_reused_cache_composes_what_a_new_one_does() {
+        use super::super::scene::SceneCache;
+        let mut terms = [
+            vtmux_vt::PaneTerm::new(9, 4, 10),
+            vtmux_vt::PaneTerm::new(10, 4, 10),
+        ];
+        terms[0].feed(b"left one\r\nleft two\r\nleft 3\r\nleft four");
+        terms[1].feed(b"right one!\r\nright two!\r\n\x1b[41mright 3\x1b[K\r\nright four");
+        let theme = Theme::default();
+        let mut other = theme.clone();
+        other.colours[0] = Color::Palette(3);
+        let draw = two_pane_draw(&terms);
+        let mut alt = two_pane_draw(&terms);
+        alt.active = Some(PaneId(0));
+        // The scene's size, the client's, the theme and the drawing.
+        let steps = [
+            (20, 4, 20, 4, &theme, &draw),
+            (20, 4, 20, 2, &theme, &draw),
+            (20, 4, 20, 4, &theme, &draw),
+            (16, 4, 20, 4, &theme, &draw),
+            (20, 4, 20, 4, &other, &draw),
+            (20, 4, 20, 4, &other, &alt),
+            (20, 3, 20, 4, &theme, &alt),
+            (12, 2, 20, 4, &theme, &draw),
+            (20, 4, 24, 4, &theme, &draw),
+            (20, 4, 20, 4, &theme, &draw),
+        ];
+        let mut reused = ComposeCache::default();
+        for (i, &(scene_cols, scene_rows, cols, rows, theme, draw)) in steps.iter().enumerate() {
+            let scenes = SceneCache::default();
+            let scene = Scene::cached(&scenes, two_pane_view(), scene_cols, scene_rows);
+            let before: Vec<u64> = reused.rows.iter().map(|r| r.version).collect();
+            let mut fresh = ComposeCache::default();
+            assert!(compose_cached(&mut fresh, &scene, draw, theme, cols, rows));
+            assert!(
+                compose_cached(&mut reused, &scene, draw, theme, cols, rows),
+                "step {i}"
+            );
+            assert_eq!(reused.composed(), fresh.composed(), "step {i}");
+            assert_eq!(reused.rows.len(), fresh.rows.len(), "step {i}");
+            assert!(
+                reused.rows.iter().all(|r| !before.contains(&r.version)),
+                "step {i}: a row kept its version"
+            );
+            let drawn = |cache: &ComposeCache| {
+                let mut screen = vtmux_vt::Snapshot {
+                    cols,
+                    rows: 4,
+                    cells: vec![Cell::default(); usize::from(cols) * 4],
+                    wrapped: Vec::new(),
+                    cursor: None,
+                    cursor_visible: true,
+                };
+                cache.copy_to(&mut screen);
+                screen
+            };
+            assert_eq!(drawn(&reused), drawn(&fresh), "step {i}");
         }
     }
 

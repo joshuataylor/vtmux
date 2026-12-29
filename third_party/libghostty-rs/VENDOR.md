@@ -1607,6 +1607,14 @@ over 2.5 min, so it is not kept). vtmux's own
   that. A capture of a 1M-line history reads a row per line: the
   allocation, memset and copy were about 10% of `capture-pane -S -`
   (`docs/test-health/2026-11-09-performance-detail.md`, *Reading all of a history*).
+- `libghostty-vt/src/render.rs`: `RowIteration::raw_cells`, a row's raw
+  cells as one borrowed slice (`GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW`,
+  new in libghostty-vt 1.1.0, which the vendored wrapper predates).
+  `vtmux-vt` (`snapshot.rs` `read_row`) reads a screen row from them with
+  `CellBits`, where each cell took about seven calls, and asks Ghostty only
+  for a style or a cluster's text. The slice is Ghostty's memory, valid
+  until the render state's next update, which the borrow of the row
+  iteration holds off.
 - `libghostty-vt/src/kitty/graphics.rs`:
   `set_kitty_image_from_temp_file_allowed(bool)` passed a `bool` where
   `GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE` reads a
@@ -1617,8 +1625,9 @@ Re-vendoring `libghostty-rs` from upstream master (`483ea3d` or later) drops
 most of this section: the `alloc`, `osc`, `build.rs` rerun-path and kitty
 temp-dir fixes and the `scrollback_max_lines`, `memory_usage` and
 `on_desktop_notification` wrappers are already upstream. `key.rs`/`mouse.rs`
-`encode_to_vec` stays until upstream PR #120 merges; `row_cells`,
-`Cell::bits`, the `vtmux.rs` / patch bindings and the tarball/patch build
+`encode_to_vec` stays until upstream PR #120 merges; `raw_cells` gives
+way to upstream's own reading of `CELLS_RAW` (`render.rs`, seen at
+`d02969b`); `row_cells`, `Cell::bits`, the `vtmux.rs` / patch bindings and the tarball/patch build
 script stay as vtmux-only changes.
 
 ## Bumping libghostty-vt
