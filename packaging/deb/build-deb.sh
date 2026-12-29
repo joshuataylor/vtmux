@@ -28,7 +28,10 @@ case "$(basename "$tarball")" in
 esac
 
 version=${tag#v}
-deb_upstream=${version//-/\~}
+case "$version" in
+*-rc* | *-beta* | *-alpha*) deb_upstream=${version//-/\~} ;;
+*) deb_upstream=${version//-/.} ;;
+esac
 deb_version="${deb_upstream}-${revision}"
 
 work=$(mktemp -d)

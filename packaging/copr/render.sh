@@ -13,7 +13,10 @@ out=${2:-}
 rel=${3:-1}
 
 version=${tag#v}
-rpm_version=${version//-/\~}
+case "$version" in
+*-rc* | *-beta* | *-alpha*) rpm_version=${version//-/\~} ;;
+*) rpm_version=${version//-/.} ;;
+esac
 date_str=$(LC_ALL=C date '+%a %b %d %Y')
 
 read -r -a spdx_arr <<<"$PKG_SPDX_LICENSES"
