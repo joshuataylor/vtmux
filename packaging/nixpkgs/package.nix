@@ -1,15 +1,6 @@
-# Upstream-ready package expression for NixOS/nixpkgs:
-#   pkgs/by-name/vt/vtmux/package.nix
-#
-# Before opening the nixpkgs PR:
-#   1. Update `version` / `tag` to the tagged GitHub release.
-#   2. Replace the placeholder `hash` and `cargoHash` using `nix-build` (or
-#      `nix-update --version=skip vtmux`).
-#   3. Add your handle to `meta.maintainers` (after adding yourself to
-#      maintainers/maintainer-list.nix if not already present).
 {
   lib,
-  darwin,
+  cctools,
   fetchFromGitHub,
   fetchurl,
   gitMinimal,
@@ -48,6 +39,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   cargoHash = "sha256-iPU8nvtYg/tD/thXdF002OlB5FkqkzYl69SS44FzJrQ=";
 
+  __structuredAttrs = true;
   strictDeps = true;
 
   nativeBuildInputs = [
@@ -55,7 +47,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     zig_0_17
   ]
   ++ lib.optionals stdenv.hostPlatform.isDarwin [
-    darwin.cctools
+    cctools
   ];
 
   # Zig's setup hook overrides configure/build/check/install phases; Cargo
