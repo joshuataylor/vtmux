@@ -1,8 +1,8 @@
 %global debug_package %{nil}
-%global upstream_tag v3.8a
+%global upstream_tag v3.8a-1
 
 Name:           vtmux
-Version:        3.8a
+Version:        3.8a.1
 Release:        1%{?dist}
 Summary:        Drop-in tmux 3.8a replacement in Rust on Ghostty's libghostty-vt
 License:        ISC AND MIT
@@ -48,5 +48,5 @@ install -Dm755 vtmux %{buildroot}%{_bindir}/vtmux
 %{_bindir}/vtmux
 
 %changelog
-* Mon Dec 28 2026 Martin Trojer <martin.trojer@gmail.com> - 3.8a-1
-- Release 3.8a
+* Tue Dec 29 2026 Martin Trojer <martin.trojer@gmail.com> - 3.8a.1-1
+- Release 3.8a-1

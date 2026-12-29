@@ -98,6 +98,27 @@ With Homebrew (macOS 15 or later on Apple silicon, Linux x86_64 and aarch64):
 brew install martintrojer/tap/vtmux
 ```
 
+On Debian 12+ and Ubuntu 22.04+ (x86_64 and aarch64):
+
+```sh
+curl -fsSL https://martintrojer.github.io/apt/martintrojer.gpg | sudo tee /usr/share/keyrings/martintrojer.gpg >/dev/null
+cat <<'EOF' | sudo tee /etc/apt/sources.list.d/martintrojer.sources >/dev/null
+Types: deb
+URIs: https://martintrojer.github.io/apt
+Suites: stable
+Components: main
+Signed-By: /usr/share/keyrings/martintrojer.gpg
+EOF
+sudo apt update && sudo apt install vtmux
+```
+
+On Fedora and EPEL 9/10 (x86_64 and aarch64):
+
+```sh
+sudo dnf copr enable martintrojer/vtmux
+sudo dnf install vtmux
+```
+
 With cargo (needs Zig 0.17): `cargo install --locked vtmux`. More in [RELEASING.md](https://github.com/martintrojer/vtmux/blob/main/docs/RELEASING.md).
 
 With Nix (Linux and macOS):

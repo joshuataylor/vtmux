@@ -1,8 +1,8 @@
 # Maintainer: Martin Trojer <martin.trojer@gmail.com>
 pkgname=vtmux-bin
-pkgver=3.8a
+pkgver=3.8a_1
 pkgrel=1
-_tag=v3.8a
+_tag=v3.8a-1
 pkgdesc="Drop-in tmux 3.8a replacement in Rust on Ghostty's libghostty-vt (prebuilt binary)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/martintrojer/vtmux"
@@ -13,8 +13,8 @@ conflicts=('vtmux')
 options=('!strip')
 source_x86_64=("https://github.com/martintrojer/vtmux/releases/download/${_tag}/vtmux-${_tag}-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("https://github.com/martintrojer/vtmux/releases/download/${_tag}/vtmux-${_tag}-aarch64-unknown-linux-gnu.tar.gz")
-sha256sums_x86_64=('f7c8f901295c11c121b1a5147b278aa66ddc6625c04e997b225113a8a710fe78')
-sha256sums_aarch64=('6052b435220a998b407140fdd15038f8745a17ea941c7957aaf3554353e10323')
+sha256sums_x86_64=('d42f69ce77ba14badc1ae935f7ffe25bd2c4db171e456644adcdee1a1afc92e5')
+sha256sums_aarch64=('55f7e40c55089603437eb39302c579082dbad9d3da2cff1d21eb865bf4f4a767')
 
 package() {
   local _dir="${srcdir}/vtmux-${_tag}-${CARCH}-unknown-linux-gnu"

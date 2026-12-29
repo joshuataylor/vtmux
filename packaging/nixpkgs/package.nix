@@ -37,7 +37,7 @@ let
 in
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "vtmux";
-  version = "3.8a";
+  version = "3.8a-1";
 
   src = fetchFromGitHub {
     owner = "martintrojer";
