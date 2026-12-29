@@ -30,18 +30,14 @@ Measured, not assumed: release builds against tmux 3.8 on the same host ([number
 
 ### Live upgrades
 
-Swap the binary under a running server. Shells, editors and builds keep running, clients stay attached, scrollback comes along. Between builds with the same Ghostty patch stack, 10 panes with 100k lines each move in under a second; an upgrade across a Ghostty pin uses the row format and takes about 10 s for 10 panes of 100k lines.
+Swap the binary under a running server: shells, editors and builds keep running, clients stay attached, and scrollback comes along (under a second for 10 panes of 100k lines on the same Ghostty patch stack).
 
 ```sh
-mise upgrade github:martintrojer/vtmux
-ln -sf "$(mise which vtmux)" ~/.local/bin/tmux   # if you linked it as tmux
-tmux vtmux-upgrade -b "$(mise which vtmux)"    # installed as tmux (symlink)
-vtmux vtmux-upgrade -b "$(mise which vtmux)"   # standalone install
+vtmux vtmux-upgrade                          # APT, Copr (in-place binary)
+vtmux vtmux-upgrade -b /path/to/new/vtmux    # Homebrew, mise, Nix (or downgrades)
 ```
 
-Without `-b` it takes the path the server started from, or, when the client's protocol differs from the server's, the client's own binary. Exit status: 0 upgraded, 1 not (the server runs on as it was), 2 upgraded without a part that did not read (stderr says which). The new binary must prove it read the server's state before it takes over, so `-b` naming anything else (a typo'd `/bin/echo`, a script) is refused with 1. The digest is a compatibility check before takeover, not authentication or sandboxing of the executable: the dry run executes `-b` as you, so name only binaries you trust. Downgrading to an earlier release works too.
-
-Saving sessions across a reboot is a plugin's job: tmux-resurrect and tmux-continuum work on vtmux as on tmux. A save moves both ways, so going back to tmux keeps your sessions.
+Exit codes, dry-run validation, and per-package-manager upgrade commands: [docs/INSTALL.md#live-upgrades](https://github.com/martintrojer/vtmux/blob/main/docs/INSTALL.md#live-upgrades).
 
 ### Terminal features tmux drops
 
@@ -83,54 +79,16 @@ set -g vtmux-pane-inactive-blend 'fg=bg/25,bg=bg/25'
 
 ## Install
 
-With [mise](https://mise.jdx.dev) (macOS 15 or later on Apple silicon, Linux x86_64 and aarch64):
+macOS 15+ (Apple silicon) and Linux (`x86_64`, `aarch64`):
 
 ```sh
-mise use -g github:martintrojer/vtmux
-ln -sf "$(mise which vtmux)" ~/.local/bin/tmux   # optional: be tmux (again after each upgrade)
+brew install martintrojer/tap/vtmux                                 # Homebrew (macOS, Linux)
+mise use -g github:martintrojer/vtmux                               # mise
+sudo dnf copr enable martintrojer/vtmux && sudo dnf install vtmux   # Fedora, EPEL 9/10
+nix profile install github:martintrojer/vtmux                       # Nix (or #vtmux-as-tmux)
 ```
 
-On a Linux with glibc older than 2.35 (EL9, Debian 11), take the static build: `mise use -g "github:martintrojer/vtmux[matching=musl]"`. Tarballs are on the [releases page](https://github.com/martintrojer/vtmux/releases).
-
-With Homebrew (macOS 15 or later on Apple silicon, Linux x86_64 and aarch64):
-
-```sh
-brew install martintrojer/tap/vtmux
-```
-
-On Debian 12+ and Ubuntu 22.04+ (x86_64 and aarch64):
-
-```sh
-curl -fsSL https://martintrojer.github.io/apt/martintrojer.gpg | sudo tee /usr/share/keyrings/martintrojer.gpg >/dev/null
-cat <<'EOF' | sudo tee /etc/apt/sources.list.d/martintrojer.sources >/dev/null
-Types: deb
-URIs: https://martintrojer.github.io/apt
-Suites: stable
-Components: main
-Signed-By: /usr/share/keyrings/martintrojer.gpg
-EOF
-sudo apt update && sudo apt install vtmux
-```
-
-On Fedora and EPEL 9/10 (x86_64 and aarch64):
-
-```sh
-sudo dnf copr enable martintrojer/vtmux
-sudo dnf install vtmux
-```
-
-With cargo (needs Zig 0.17): `cargo install --locked vtmux`. More in [RELEASING.md](https://github.com/martintrojer/vtmux/blob/main/docs/RELEASING.md).
-
-With Nix (Linux and macOS):
-
-```sh
-nix profile install github:martintrojer/vtmux                # vtmux only
-nix profile install github:martintrojer/vtmux#vtmux-as-tmux  # vtmux + tmux symlink
-```
-
-`flake.nix` also provides `overlays.default` and `devShells.default`; use `packages.<system>.vtmux-as-tmux` for Home Manager's `programs.tmux.package`.
-
-vtmux goes by the name it is started under. As `vtmux`, it sits next to your tmux with its own sockets. As `tmux` (the link above), it is tmux: `tmux -V` prints `tmux 3.8a` and it uses tmux's sockets. A simple alias (`alias tmux=vtmux`) runs it as `vtmux`, which is probably not what you want: use a symlink (as above) or a shell function that sets the name, `tmux() { (exec -a tmux vtmux "$@"); }` (bash, zsh). Inside a vtmux pane, `tmux` reaches its server either way.
+Debian/Ubuntu APT repo, static musl builds (older glibc), `cargo install`, release tarballs, and running `vtmux` as `tmux`: [docs/INSTALL.md](https://github.com/martintrojer/vtmux/blob/main/docs/INSTALL.md).
 
 ## Also
 
