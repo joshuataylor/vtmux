@@ -43,10 +43,10 @@ rustPlatform.buildRustPackage (finalAttrs: {
     owner = "martintrojer";
     repo = "vtmux";
     tag = "v${finalAttrs.version}";
-    hash = lib.fakeHash;
+    hash = "sha256-EuJGptAy7hjEqt+wO7KK0/vawIv36TiqCowDoMcV9pQ=";
   };
 
-  cargoHash = lib.fakeHash;
+  cargoHash = "sha256-iPU8nvtYg/tD/thXdF002OlB5FkqkzYl69SS44FzJrQ=";
 
   strictDeps = true;
 
@@ -92,7 +92,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
       lib.licenses.isc
       lib.licenses.mit
     ];
-    maintainers = with lib.maintainers; [ ];
+    maintainers = with lib.maintainers; [ martintrojer ];
     mainProgram = "vtmux";
     platforms = lib.platforms.linux ++ lib.platforms.darwin;
   };
