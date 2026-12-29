@@ -33,7 +33,7 @@ Measured, not assumed: release builds against tmux 3.8 on the same host ([number
 Swap the binary under a running server: shells, editors and builds keep running, clients stay attached, and scrollback comes along (under a second for 10 panes of 100k lines on the same Ghostty patch stack).
 
 ```sh
-vtmux vtmux-upgrade                          # APT, Copr (in-place binary)
+vtmux vtmux-upgrade                          # APT, Copr, Pacman (in-place binary)
 vtmux vtmux-upgrade -b /path/to/new/vtmux    # Homebrew, mise, Nix (or downgrades)
 ```
 
@@ -88,7 +88,7 @@ sudo dnf copr enable martintrojer/vtmux && sudo dnf install vtmux   # Fedora, EP
 nix profile install github:martintrojer/vtmux                       # Nix (or #vtmux-as-tmux)
 ```
 
-Debian/Ubuntu APT repo, static musl builds (older glibc), `cargo install`, release tarballs, and running `vtmux` as `tmux`: [docs/INSTALL.md](https://github.com/martintrojer/vtmux/blob/main/docs/INSTALL.md).
+Debian/Ubuntu APT repo, Arch Linux Pacman repo, static musl builds (older glibc), `cargo install`, release tarballs, and running `vtmux` as `tmux`: [docs/INSTALL.md](https://github.com/martintrojer/vtmux/blob/main/docs/INSTALL.md).
 
 ## Also
 
