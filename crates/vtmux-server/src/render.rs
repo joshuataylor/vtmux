@@ -417,6 +417,22 @@ pub fn blank(buffer: Option<Snapshot>, cols: u16, rows: u16) -> Snapshot {
     }
 }
 
+/// `buffer` when it is a `cols` x `rows` screen, with the cells it held
+/// (the caller draws over every one, [`compose::ComposeCache::draw_over`])
+/// and no cursor or wrapped rows, else a [`blank`] one.
+#[must_use]
+pub fn drawn_over(buffer: Option<Snapshot>, cols: u16, rows: u16) -> Snapshot {
+    match buffer {
+        Some(mut b) if (b.cols, b.rows) == (cols, rows) => {
+            b.wrapped.clear();
+            b.cursor = None;
+            b.cursor_visible = true;
+            b
+        }
+        _ => blank(None, cols, rows),
+    }
+}
+
 /// Empty `cells`, as [`blank`] leaves them.
 pub fn clear_cells(cells: &mut [vtmux_vt::Cell]) {
     for c in cells {
@@ -560,7 +576,8 @@ impl Compositor {
     /// ([`blank`], tags 0) but for rows `keep`, which hold what they held
     /// in the frame before last, with its tags. The caller draws every
     /// kept row whose tag is not the one it wants
-    /// ([`compose::ComposeCache::copy_rows`]).
+    /// ([`compose::ComposeCache::copy_rows`]), or replaces every kept row
+    /// whatever its tag.
     pub fn buffer(
         &mut self,
         cols: u16,

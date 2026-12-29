@@ -3904,8 +3904,14 @@ impl Server {
         turn: &mut crate::render::share::Turn,
     ) -> Vec<u8> {
         // A plain frame's window rows are the composed rows and its status
-        // rows the status line's, each tagged: the buffer keeps them.
-        let keep = if plain { 0..rows } else { 0..0 };
+        // rows the status line's, each tagged: the buffer keeps them. Any
+        // other frame's window rows are swapped for the window drawn apart
+        // (`Self::draw_window`), so they are not emptied first.
+        let keep = if plain {
+            0..rows
+        } else {
+            scene_y..scene_y.saturating_add(area)
+        };
         let Some(client) = self.clients.get_mut(&id) else {
             return Vec::new();
         };
@@ -4597,12 +4603,14 @@ impl Server {
             *tag = 0;
         }
         let cols = usize::from(screen.cols);
+        // The buffer holds the cells of the screen rows it was swapped
+        // for last time, and all of it is drawn over.
         let kept = cache.buffer.borrow_mut().take();
-        let mut window = crate::render::blank(kept, screen.cols, rows);
+        let mut window = crate::render::drawn_over(kept, screen.cols, rows);
         window.wrapped.clone_from(&screen.wrapped);
         window.cursor = screen.cursor;
         window.cursor_visible = screen.cursor_visible;
-        composition.compose.borrow().copy_to(&mut window);
+        composition.compose.borrow().draw_over(&mut window);
         // The window's own rows: a pane prompt or the window menu may
         // place the cursor there instead.
         let local = (
@@ -4623,8 +4631,8 @@ impl Server {
         self.draw_pane_prompts(s, &source, &theme, caps, &mut window, origin);
         self.draw_menu(s, &source, &theme, caps, &mut window, origin);
         let at = usize::from(y) * cols;
-        // A swap, not a copy: the window buffer is blanked before its next
-        // use anyway.
+        // A swap, not a copy: the window buffer is drawn over whole before
+        // its next use anyway.
         screen.cells[at..at + window.cells.len()].swap_with_slice(&mut window.cells);
         (screen.cursor, screen.cursor_visible) = if (window.cursor, window.cursor_visible) == local
         {

@@ -13,7 +13,7 @@ use vtmux_core::colour::Colour;
 use vtmux_core::ids::PaneId;
 use vtmux_core::style::{Attrs, CellStyle};
 use vtmux_core::styled;
-use vtmux_vt::{Cell, CellText, Color, Snapshot, Style, Underline};
+use vtmux_vt::{Cell, Color, Snapshot, Style, Underline};
 
 use super::blend::PaneBlend;
 use super::palette::{Dim, Palette};
@@ -433,6 +433,18 @@ impl ComposeCache {
         let cols = usize::from(screen.cols).max(1);
         for (row, cached) in screen.cells.chunks_mut(cols).zip(&self.rows) {
             row.clone_from_slice(&cached.cells);
+        }
+    }
+
+    /// [`Self::copy_to`] over a `screen` that holds an earlier frame's
+    /// cells: the rows below the composed ones are emptied, so the screen
+    /// is what a blank one copied to would be without every cell being
+    /// emptied first and written after.
+    pub fn draw_over(&self, screen: &mut Snapshot) {
+        self.copy_to(screen);
+        let cols = usize::from(screen.cols).max(1);
+        for row in screen.cells.chunks_mut(cols).skip(self.rows.len()) {
+            super::clear_cells(row);
         }
     }
 
@@ -1132,25 +1144,27 @@ fn draw_line_keeping<T: PartialEq + Clone>(
             };
         wrapped = false;
         written = !erase;
-        let cell = if erase {
-            Cell {
-                text: CellText::new(),
-                width: 1,
-                style: Style {
-                    bg: last.bg,
-                    ..Style::default()
-                },
-                ..Cell::default()
+        // An empty cell is one column wide with no link or charset mark, so
+        // only its text, style and tab mark are set: a row's blank end is
+        // most of a wide window, and a whole cell written over each is a
+        // large part of composing it.
+        let style = if erase {
+            Style {
+                bg: last.bg,
+                ..Style::default()
             }
         } else {
-            Cell {
-                text: " ".into(),
-                width: 1,
-                style: last,
-                ..Cell::default()
-            }
+            last
         };
-        cells[start..i].fill(cell);
+        for c in &mut cells[start..i] {
+            if erase {
+                c.text.clear();
+            } else if c.text.is_empty() {
+                c.text = " ".into();
+            }
+            c.style = style;
+            c.tab = false;
+        }
         if let Some(&f) = flags.get(i - 1) {
             flags[start..i].fill(f);
         }
@@ -1613,6 +1627,81 @@ mod tests {
                 screen
             };
             assert_eq!(drawn(&reused), drawn(&fresh), "step {i}");
+        }
+    }
+
+    /// An empty run's cells come out as one whole cell each, whatever
+    /// they held: erased (no text, the last cell's background only) when
+    /// the run is long, else a space in the last cell's style. Cells that
+    /// were empty text and ones that were a space, with a foreground and a
+    /// tab mark or without, are the same cell after.
+    #[test]
+    fn an_empty_run_is_one_cell_repeated_whatever_it_held() {
+        let (red, green, blue) = (Color::Palette(1), Color::Palette(2), Color::Palette(4));
+        for (n, erased) in [(12, true), (6, false)] {
+            let mut row = vec![text_cell("x", red, blue)];
+            for i in 0..n {
+                let mut c = text_cell(
+                    if i % 2 == 0 { "" } else { " " },
+                    if i % 3 == 0 { green } else { red },
+                    blue,
+                );
+                c.tab = i % 4 == 0;
+                row.push(c);
+            }
+            row.push(text_cell("y", red, blue));
+            let last = row[n].style;
+            draw_line(&mut row, true, false);
+            let want = if erased {
+                text_cell("", Color::Default, blue)
+            } else {
+                Cell {
+                    style: last,
+                    ..text_cell(" ", Color::Default, Color::Default)
+                }
+            };
+            for (i, c) in row[1..=n].iter().enumerate() {
+                assert_eq!(*c, want, "run of {n}, cell {i}");
+            }
+        }
+    }
+
+    /// A screen that held another frame, drawn over, is a blank screen
+    /// copied to: every composed row replaces what was there, and the rows
+    /// below them are emptied.
+    #[test]
+    fn a_screen_drawn_over_is_a_blank_one_copied_to() {
+        use super::super::scene::SceneCache;
+        let mut terms = [
+            vtmux_vt::PaneTerm::new(9, 4, 10),
+            vtmux_vt::PaneTerm::new(10, 4, 10),
+        ];
+        terms[0].feed(b"left one\r\nleft two");
+        terms[1].feed(b"\x1b[41mright\x1b[K\r\n\x1b[mright two");
+        let (scenes, theme) = (SceneCache::default(), Theme::default());
+        let draw = two_pane_draw(&terms);
+        // Composed rows: all of the screen's 6, then 4 and 2 of them.
+        for scene_rows in [6, 4, 2] {
+            let scene = Scene::cached(&scenes, two_pane_view(), 20, scene_rows);
+            let mut cache = ComposeCache::default();
+            compose_cached(&mut cache, &scene, &draw, &theme, 20, scene_rows);
+            let screen = |cell: Cell| vtmux_vt::Snapshot {
+                cols: 20,
+                rows: 6,
+                cells: vec![cell; 120],
+                wrapped: Vec::new(),
+                cursor: None,
+                cursor_visible: true,
+            };
+            let mut blank = screen(Cell::default());
+            cache.copy_to(&mut blank);
+            let mut stale = screen(Cell {
+                acs: true,
+                tab: true,
+                ..text_cell("stale", Color::Palette(3), Color::Palette(5))
+            });
+            cache.draw_over(&mut stale);
+            assert_eq!(stale, blank, "{scene_rows} composed rows");
         }
     }
 
