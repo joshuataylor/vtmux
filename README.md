@@ -37,7 +37,7 @@ vtmux vtmux-upgrade                          # APT, Copr (in-place binary)
 vtmux vtmux-upgrade -b /path/to/new/vtmux    # Homebrew, mise, Nix (or downgrades)
 ```
 
-Exit codes, dry-run validation, and per-package-manager upgrade commands: [docs/INSTALL.md#live-upgrades](https://github.com/martintrojer/vtmux/blob/main/docs/INSTALL.md#live-upgrades).
+Exit codes, dry-run validation, and per-package-manager upgrade commands: [docs/LIVE-UPGRADE.md](https://github.com/martintrojer/vtmux/blob/main/docs/LIVE-UPGRADE.md).
 
 ### Terminal features tmux drops
 
