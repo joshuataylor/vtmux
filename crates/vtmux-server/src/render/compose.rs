@@ -979,18 +979,12 @@ fn span_key(cell: &SceneCell, x: u16) -> Option<(bool, PaneId, i64)> {
 /// and the background of the cell before it (`bgs`, as the grid stores
 /// it); the foreground does not count. Snapshots carry no tab flag.
 fn is_empty<T: PartialEq>(c: &Cell, bg: &T, last: &T) -> bool {
-    let plain = Style {
-        fg: c.style.fg,
-        bg: c.style.bg,
-        underline_color: c.style.underline_color,
-        ..Style::default()
-    };
     c.width == 1
         && !c.acs
         && c.link.is_none()
         && (c.text.is_empty() || c.text == " ")
         && bg == last
-        && c.style == plain
+        && !c.style.has_attributes()
 }
 
 /// The cells of one span as the terminal shows them after tty-draw.c

@@ -15,7 +15,7 @@ use crate::text::CellText;
 
 /// A colour as the grid stores it. Palette indices are unresolved so the
 /// compositor can encode them for each client's terminal.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Eq)]
 pub enum Color {
     #[default]
     Default,
@@ -28,6 +28,28 @@ pub enum Color {
     /// `tty_check_fg`) rather than as an aixterm colour.
     Palette256(u8),
     Rgb(u8, u8, u8),
+}
+
+/// Written out, and always inlined: a style holds three colours and a
+/// frame compares every cell's style several times, so as a call (which the
+/// derived one stays, even in a release build) this was 8% of a window
+/// switch.
+impl PartialEq for Color {
+    #[expect(
+        clippy::inline_always,
+        reason = "a comparison of four bytes, called for every cell"
+    )]
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Default, Self::Default) => true,
+            (Self::Palette(a), Self::Palette(b)) | (Self::Palette256(a), Self::Palette256(b)) => {
+                a == b
+            }
+            (Self::Rgb(r, g, b), Self::Rgb(r2, g2, b2)) => (r, g, b) == (r2, g2, b2),
+            _ => false,
+        }
+    }
 }
 
 impl Color {
@@ -197,6 +219,50 @@ impl From<style::Underline> for Underline {
             style::Underline::Dashed => Self::Dashed,
             _ => Self::None,
         }
+    }
+}
+
+impl Style {
+    /// Whether anything but the colours is set. A comparison with a style
+    /// that differs only in its colours, without comparing them.
+    #[must_use]
+    #[inline]
+    pub fn has_attributes(&self) -> bool {
+        // Every field is named, so a new one is not forgotten here.
+        let Self {
+            fg: _,
+            bg: _,
+            underline_color: _,
+            bold,
+            faint,
+            italic,
+            blink,
+            inverse,
+            invisible,
+            strikethrough,
+            overline,
+            underline,
+        } = *self;
+        bold || faint
+            || italic
+            || blink
+            || inverse
+            || invisible
+            || strikethrough
+            || overline
+            || underline != Underline::None
+    }
+
+    /// `*self == Style::default()`, for the loops that ask it of every
+    /// cell.
+    #[must_use]
+    #[inline]
+    pub fn is_default(&self) -> bool {
+        !self.has_attributes()
+            && matches!(
+                (self.fg, self.bg, self.underline_color),
+                (Color::Default, Color::Default, Color::Default)
+            )
     }
 }
 
@@ -419,7 +485,7 @@ fn read_row(
         let bits = CellBits(raw.bits());
         if bits.0 == 0 {
             // Most of a row: a blank nothing wrote.
-            changed |= store(slot, "", 1, Style::default(), false, None);
+            changed |= store_blank(slot);
             continue;
         }
         let col = u16::try_from(x).unwrap_or(u16::MAX);
@@ -549,6 +615,30 @@ fn read_cell(
     store(slot, scratch, width, style, acs, link)
 }
 
+/// [`store`] of a blank nothing wrote: one column, no text, the default
+/// style. Most cells of a screen read whole (a pane shown again) are
+/// these, so no text is made for one and nothing is written to a slot
+/// that already is one.
+fn store_blank(slot: &mut Cell) -> bool {
+    let blank = slot.width == 1
+        && slot.text.is_empty()
+        && !slot.acs
+        && !slot.tab
+        && slot.link.is_none()
+        && slot.style.is_default();
+    if !blank {
+        if !slot.text.is_empty() {
+            slot.text.clear();
+        }
+        slot.width = 1;
+        slot.style = Style::default();
+        slot.acs = false;
+        slot.link = None;
+        slot.tab = false;
+    }
+    !blank
+}
+
 /// Put a cell read from Ghostty in `slot`, reusing its text buffer;
 /// whether it changed.
 fn store(
@@ -566,7 +656,9 @@ fn store(
         || slot.tab
         || slot.text != *text;
     if changed {
-        slot.text = CellText::from(text);
+        if slot.text != *text {
+            slot.text = CellText::from(text);
+        }
         slot.width = width;
         slot.style = style;
         slot.acs = acs;
@@ -689,6 +781,78 @@ mod tests {
                 (true, red)
             ]
         );
+    }
+
+    /// Two colours are equal when they are the same kind with the same
+    /// value: a palette index is not its 256-colour form, nor an RGB
+    /// colour with the same first byte.
+    #[test]
+    fn colours_are_equal_by_kind_and_value() {
+        let all = [
+            Color::Default,
+            Color::Palette(0),
+            Color::Palette(1),
+            Color::Palette256(0),
+            Color::Palette256(1),
+            Color::Rgb(0, 0, 0),
+            Color::Rgb(1, 0, 0),
+            Color::Rgb(0, 1, 0),
+            Color::Rgb(0, 0, 1),
+        ];
+        for (i, a) in all.iter().enumerate() {
+            for (j, b) in all.iter().enumerate() {
+                assert_eq!(a == b, i == j, "{a:?} and {b:?}");
+            }
+        }
+    }
+
+    /// `is_default` is equality with the default style, and
+    /// `has_attributes` is a difference from it in anything but a colour,
+    /// for a style that differs in each field alone.
+    #[test]
+    fn the_style_checks_agree_with_a_whole_comparison() {
+        let d = Style::default();
+        let red = Color::Palette(1);
+        let coloured = [
+            Style { fg: red, ..d },
+            Style { bg: red, ..d },
+            Style {
+                underline_color: red,
+                ..d
+            },
+        ];
+        let attributed = [
+            Style { bold: true, ..d },
+            Style { faint: true, ..d },
+            Style { italic: true, ..d },
+            Style { blink: true, ..d },
+            Style { inverse: true, ..d },
+            Style {
+                invisible: true,
+                ..d
+            },
+            Style {
+                strikethrough: true,
+                ..d
+            },
+            Style {
+                overline: true,
+                ..d
+            },
+            Style {
+                underline: Underline::Curly,
+                ..d
+            },
+        ];
+        assert!(d.is_default() && !d.has_attributes());
+        for s in coloured {
+            assert!(!s.is_default() && !s.has_attributes(), "{s:?}");
+            assert_ne!(s, d);
+        }
+        for s in attributed {
+            assert!(!s.is_default() && s.has_attributes(), "{s:?}");
+            assert_ne!(s, d);
+        }
     }
 
     #[test]
