@@ -233,8 +233,12 @@ impl PaneRows {
 
 /// The cells a capture writes from their text, and their style alone, with
 /// nothing else of them to look at (see [`CellBits::plain`]): one
-/// codepoint or none, one column, no tab or line drawing.
+/// codepoint or none, one column (or two with `wide`), no tab or line drawing.
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four orthogonal plain-line constraints"
+)]
 struct Plain {
     /// Any style and link, and a blank with only a colour, are plain too:
     /// without `-e`, `-N`, `-F` or `-H` they change nothing written.
@@ -247,7 +251,16 @@ struct Plain {
     /// Only ASCII is plain: `-F` flags a character of more than one byte
     /// (`X`, [`row_extended`]).
     ascii: bool,
+    /// Accept a single-codepoint wide character (`Width::Double`)
+    /// immediately followed by its `SpacerTail` padding cell, stored as
+    /// [`SPACER_TAIL`] in the codepoint buffer. Capture-only (`!opts.flags`);
+    /// off for `history_counts` and `ScreenCopy::text`.
+    wide: bool,
 }
+
+/// Sentinel stored in a plain-line codepoint buffer for a wide character's
+/// `SpacerTail` padding cell (immediately following its `Wide` cell).
+const SPACER_TAIL: u32 = u32::MAX;
 
 /// The style id bits of a Ghostty cell (see [`CellBits`]).
 const STYLE_BITS: u64 = 0xffff << 26;
@@ -270,6 +283,7 @@ impl Plain {
             any_style: !(opts.escapes || opts.keep_spaces || looked_at),
             styled: (opts.escapes || opts.keep_spaces) && !looked_at,
             ascii: opts.flags,
+            wide: !opts.flags,
         }
     }
 
@@ -310,6 +324,14 @@ impl StyleRow {
             .push(u16::try_from(self.styles.len() - 1).unwrap_or(u16::MAX));
     }
 
+    /// Repeat the previous cell's style (for a wide character's `SpacerTail`,
+    /// so it stays in its character's run and never emits SGR or changes
+    /// `last.style`).
+    fn repeat_last(&mut self) {
+        let prev = *self.of.last().expect("SpacerTail follows a Wide cell");
+        self.of.push(prev);
+    }
+
     fn style(&self, x: usize) -> &Style {
         &self.styles[usize::from(self.of[x])]
     }
@@ -335,21 +357,50 @@ fn mode_plain_cells(
 ) -> Option<bool> {
     out.clear();
     styles.clear();
-    for c in &row.cells {
-        let plain = !c.tab
-            && c.width == 1
-            && !c.acs
-            && (kind.any_style
-                || (c.link.is_none() && (kind.styled || c.style == Style::default())));
-        if kind.styled {
-            styles.push(c.style);
+    let style_ok = |c: &Cell| {
+        kind.any_style || (c.link.is_none() && (kind.styled || c.style == Style::default()))
+    };
+    let mut x = 0;
+    while x < row.cells.len() {
+        let c = &row.cells[x];
+        if c.tab || c.acs || !style_ok(c) {
+            return None;
         }
         let mut chars = c.text.chars();
-        out.push(match (plain, chars.next(), chars.next()) {
-            (true, None, _) => 0,
-            (true, Some(c), None) if !kind.ascii || c.is_ascii() => u32::from(c),
-            _ => return None,
-        });
+        if c.width == 1 {
+            let cp = match (chars.next(), chars.next()) {
+                (None, _) => 0,
+                (Some(ch), None) if !kind.ascii || ch.is_ascii() => u32::from(ch),
+                _ => return None,
+            };
+            if kind.styled {
+                styles.push(c.style);
+            }
+            out.push(cp);
+            x += 1;
+            continue;
+        }
+        if kind.wide
+            && c.width == 2
+            && let (Some(ch), None) = (chars.next(), chars.next())
+            && (!kind.ascii || ch.is_ascii())
+            && let Some(next) = row.cells.get(x + 1)
+            && !next.tab
+            && next.width == 0
+            && !next.acs
+            && next.text.is_empty()
+            && style_ok(next)
+        {
+            if kind.styled {
+                styles.push(c.style);
+                styles.repeat_last();
+            }
+            out.push(u32::from(ch));
+            out.push(SPACER_TAIL);
+            x += 2;
+            continue;
+        }
+        return None;
     }
     Some(row.wrapped)
 }
@@ -480,7 +531,14 @@ impl Source<'_> {
                 wrapped
             }
             Self::Mode(l, sx) => {
-                let row = l.line(y);
+                let read;
+                let row = match l.entry_row(y) {
+                    Some((copy, at)) => {
+                        read = copy.used_row(at);
+                        &read
+                    }
+                    None => l.line(y),
+                };
                 cells.clear();
                 for c in &row.cells {
                     let after_tab = cells.last().is_some_and(|p: &RowCell| p.tab != 0);
@@ -754,6 +812,7 @@ pub fn history_counts(term: &PaneTerm) -> HistoryCounts {
         any_style: false,
         styled: false,
         ascii: true,
+        wide: false,
     };
     let src = Source::Pane(term, p);
     let (mut raw, mut plain) = (Vec::new(), Vec::new());
@@ -1271,6 +1330,7 @@ impl ScreenCopy {
             any_style: true,
             styled: false,
             ascii: false,
+            wide: false,
         };
         plain_codepoints(raw, kind, codepoints)?;
         out.reserve(self.cols);
@@ -1856,8 +1916,26 @@ fn plain_codepoints(
         return Some(());
     }
     out.resize(raw.len(), 0);
-    for (o, cell) in out.iter_mut().zip(raw) {
-        *o = CellBits(cell.bits()).plain(kind)?;
+    let mut x = 0;
+    while x < raw.len() {
+        let cell = CellBits(raw[x].bits());
+        if let Some(cp) = cell.plain(kind) {
+            out[x] = cp;
+            x += 1;
+            continue;
+        }
+        if kind.wide
+            && let Some(cp) = cell.plain_wide(kind)
+            && raw
+                .get(x + 1)
+                .is_some_and(|next| CellBits(next.bits()).plain_spacer_tail(kind))
+        {
+            out[x] = cp;
+            out[x + 1] = SPACER_TAIL;
+            x += 2;
+            continue;
+        }
+        return None;
     }
     Some(())
 }
@@ -1885,6 +1963,10 @@ fn cell_styles(
     let mut last: Option<(u64, Style)> = None;
     for (x, cell) in raw.iter().enumerate() {
         let cell = CellBits(cell.bits());
+        if cell.wide() == CellWide::SpacerTail {
+            styles.repeat_last();
+            continue;
+        }
         let colour_only = !matches!(cell.content_tag(), CellContentTag::Codepoint);
         let key = cell.0 & (STYLE_BITS | if colour_only { (1 << 26) - 1 } else { 0 });
         let style = match last {
@@ -2019,6 +2101,42 @@ impl CellBits {
                 Some(0)
             }
             _ => None,
+        }
+    }
+
+    /// Like [`CellBits::plain`], for the first cell of a single-codepoint
+    /// wide character (`CellWide::Wide`). Rejects blanks and graphemes.
+    fn plain_wide(self, kind: Plain) -> Option<u32> {
+        const WIDE_BITS: u64 = 1 << 42;
+        if self.wide() != CellWide::Wide || self.content_tag() != CellContentTag::Codepoint {
+            return None;
+        }
+        let bits = (self.0 & !kind.ignored()) & !WIDE_BITS;
+        if bits >> 23 != 0 {
+            return None;
+        }
+        let cp = u32::try_from(bits >> 2).expect("21 bits");
+        if cp == 0 {
+            return None;
+        }
+        let c = char::from_u32(cp)?;
+        (!kind.ascii || c.is_ascii()).then_some(cp)
+    }
+
+    /// Whether this cell is a plain `CellWide::SpacerTail` padding cell
+    /// (empty text, no tab/ACS, and no link/style unless `kind` accepts them).
+    fn plain_spacer_tail(self, kind: Plain) -> bool {
+        const SPACER_TAIL_BITS: u64 = 2 << 42;
+        if self.wide() != CellWide::SpacerTail {
+            return false;
+        }
+        let bits = (self.0 & !kind.ignored()) & !SPACER_TAIL_BITS;
+        match self.content_tag() {
+            CellContentTag::Codepoint => bits == 0,
+            CellContentTag::BgColorPalette | CellContentTag::BgColorRgb => {
+                (kind.any_style || kind.styled) && bits >> 26 == 0
+            }
+            CellContentTag::CodepointGrapheme => false,
         }
     }
 }
@@ -2235,7 +2353,7 @@ fn emit_row(
 fn emit_plain(out: &mut Vec<u8>, cells: &[u32], opts: CaptureOpts, row_used: usize) {
     let used = cells
         .iter()
-        .rposition(|&b| b != 0)
+        .rposition(|&b| b != 0 && b != SPACER_TAIL)
         .map_or(0, |i| i + 1)
         .max(row_used.min(cells.len()));
     let end = if opts.join || opts.used_only {
@@ -2257,9 +2375,9 @@ fn emit_plain(out: &mut Vec<u8>, cells: &[u32], opts: CaptureOpts, row_used: usi
     }
 }
 
-/// The text of plain cells (one codepoint each, 0 a blank) as
-/// [`emit_row`] writes it: a blank as a space, a backslash doubled under
-/// `-C` (`octal`).
+/// The text of plain cells (one codepoint each, 0 a blank, [`SPACER_TAIL`]
+/// a wide character's padding) as [`emit_row`] writes it: a blank as a
+/// space, a backslash doubled under `-C` (`octal`), padding skipped.
 fn push_text(out: &mut Vec<u8>, cells: &[u32], octal: bool) {
     let special = |c: u32| c >= 0x80 || (octal && c == u32::from(b'\\'));
     let mut rest = cells;
@@ -2273,7 +2391,9 @@ fn push_text(out: &mut Vec<u8>, cells: &[u32], octal: bool) {
                 .map(|&c| if c == 0 { b' ' } else { c as u8 }),
         );
         let Some(&c) = rest.get(n) else { break };
-        if c == u32::from(b'\\') {
+        if c == SPACER_TAIL {
+            // Wide character padding: skipped (grid.c:1214-1215).
+        } else if c == u32::from(b'\\') {
             out.extend_from_slice(b"\\\\");
         } else {
             let c = char::from_u32(c).expect("read as a char");
@@ -2284,23 +2404,46 @@ fn push_text(out: &mut Vec<u8>, cells: &[u32], octal: bool) {
 }
 
 /// [`tmux_cellsize`] of a line of plain cells: every written cell (not a
-/// blank) has the same style, so each run of ASCII is one flush, and a
-/// character past ASCII is written alone.
+/// blank) has the same style, so each run of narrow ASCII is one flush,
+/// and a wide character or character past ASCII is written alone (padding
+/// first, then character, matching [`tmux_cellsize`]).
 fn plain_cellsize(cells: &[u32], used: usize) -> usize {
+    let extent = cells
+        .iter()
+        .rposition(|&c| c != 0)
+        .map_or(0, |i| i + 1)
+        .max(used);
     let mut size = 0;
+    let mut expand = |end: usize| {
+        if end > size {
+            size = expanded_size(end, cells.len());
+        }
+    };
     let mut i = 0;
-    while i < used {
+    while i < extent {
         if cells[i] == 0 {
             i += 1;
             continue;
         }
+        let wide = cells.get(i + 1) == Some(&SPACER_TAIL);
+        if wide || cells[i] >= 0x80 {
+            let j = i + 1 + usize::from(wide);
+            if wide {
+                expand(j);
+            }
+            expand(i + 1);
+            i = j;
+            continue;
+        }
         let mut j = i + 1;
-        while j < used && cells[j] != 0 && cells[i] < 0x80 && cells[j] < 0x80 {
+        while j < extent
+            && cells[j] != 0
+            && cells[j] < 0x80
+            && cells.get(j + 1) != Some(&SPACER_TAIL)
+        {
             j += 1;
         }
-        if j > size {
-            size = expanded_size(j, cells.len());
-        }
+        expand(j);
         i = j;
     }
     size
@@ -2320,7 +2463,7 @@ fn emit_styled(
 ) {
     let used = cells
         .iter()
-        .rposition(|&c| c != 0)
+        .rposition(|&c| c != 0 && c != SPACER_TAIL)
         .map_or(0, |i| i + 1)
         .max(row_used.min(cells.len()));
     let end = if opts.join || opts.used_only {
@@ -2364,31 +2507,44 @@ fn emit_styled(
 }
 
 /// [`tmux_cellsize`] of a line of plain cells with their styles: a cell is
-/// written when it has text or a background colour, and a run is written
-/// cells of one style.
+/// written when it has text, padding, or a background colour, and a run is
+/// narrow ASCII written cells of one style.
 fn styled_cellsize(cells: &[u32], styles: &StyleRow, used: usize) -> usize {
     let written = |x: usize| cells[x] != 0 || styles.style(x).bg != Color::Default;
-    // screen_write_collect_add: a character past ASCII is written alone.
-    let ascii = |x: usize| cells[x] < 0x80;
+    // screen_write_collect_add: a wide character or character past ASCII is
+    // written alone (padding first, then character).
+    let alone = |x: usize| cells[x] >= 0x80 || cells.get(x + 1) == Some(&SPACER_TAIL);
     let extent = (0..cells.len())
         .rposition(written)
         .map_or(0, |i| i + 1)
         .max(used);
     let mut size = 0;
+    let mut expand = |end: usize| {
+        if end > size {
+            size = expanded_size(end, cells.len());
+        }
+    };
     let mut i = 0;
     while i < extent {
         if !written(i) {
             i += 1;
             continue;
         }
+        if alone(i) {
+            let wide = cells.get(i + 1) == Some(&SPACER_TAIL);
+            let j = i + 1 + usize::from(wide);
+            if wide {
+                expand(j);
+            }
+            expand(i + 1);
+            i = j;
+            continue;
+        }
         let mut j = i + 1;
-        while j < extent && written(j) && styles.style(j) == styles.style(i) && ascii(i) && ascii(j)
-        {
+        while j < extent && written(j) && !alone(j) && styles.style(j) == styles.style(i) {
             j += 1;
         }
-        if j > size {
-            size = expanded_size(j, cells.len());
-        }
+        expand(j);
         i = j;
     }
     size
@@ -3773,6 +3929,234 @@ mod tests {
             let built = CELL_ROWS.with(std::cell::Cell::get) - before;
             let more = o.flags || o.hyperlinks;
             assert_eq!(built == 0, !more, "{built} rows built for {o:?}");
+        }
+    }
+
+    /// A history of single-codepoint wide characters (CJK, emoji, styled or
+    /// unstyled) captures through the plain fast path without building cells
+    /// on both the pane and copy mode (`-M` entry and kept), except under
+    /// `-F` or `-H` (with styles), and matches `cells_only` byte for byte.
+    #[test]
+    fn a_wide_history_captures_without_building_cells_unless_flags_or_links() {
+        let mut t = PaneTerm::new(60, 5, 5000);
+        for i in 0..1500 {
+            t.feed(
+                format!(
+                    "\x1b[32m\u{4e2d}\u{6587}\x1b[m \x1b[1;44m\u{1f525}\x1b[m {i} \\ \u{4e2d}\x1b[41m\x1b[K\x1b[m\r\n"
+                )
+                .as_bytes(),
+            );
+        }
+        let entry = t.copy_screen();
+        let n = entry.history_size() + 5;
+        let kept = CopyLines {
+            rows: (0..n).map(|y| entry.used_row(y)).collect(),
+            copy: t.copy_screen(),
+            sy: 5,
+            entry: false,
+        };
+        let unread = CopyLines {
+            rows: Vec::new(),
+            copy: t.copy_screen(),
+            sy: 5,
+            entry: true,
+        };
+        for o in capture_opts()
+            .into_iter()
+            .filter(|o| o.start == LineRef::Start)
+        {
+            let want_pane = cells_only(|| capture(&t, o));
+            let want_mode = cells_only(|| capture_lines(&kept, 60, o));
+            let before = CELL_ROWS.with(std::cell::Cell::get);
+            assert_eq!(capture(&t, o), want_pane, "pane {o:?}");
+            assert_eq!(capture_lines(&unread, 60, o), want_mode, "unread {o:?}");
+            assert_eq!(capture_lines(&kept, 60, o), want_mode, "kept {o:?}");
+            let built = CELL_ROWS.with(std::cell::Cell::get) - before;
+            let more = o.flags || o.hyperlinks;
+            assert_eq!(built == 0, !more, "{built} rows built for {o:?}");
+        }
+    }
+
+    /// Wide-character capture fast-path edge cases: wide chars at the last
+    /// column, `codepoint-widths` overrides (including ASCII->wide and
+    /// wide->narrow), half-overwritten wide chars, no-reflow resizes, and
+    /// trailing `SpacerTail` under `-J`/`-T` — all match `cells_only` byte
+    /// for byte across `-e`, `-N`, `-J`, `-T`, `-F`, `-H`, `-M`.
+    #[test]
+    fn wide_plain_capture_edge_cases() {
+        struct WidthGuard;
+        impl Drop for WidthGuard {
+            fn drop(&mut self) {
+                crate::set_width_overrides(&[]);
+            }
+        }
+
+        let check_all = |t: &PaneTerm, label: &str| {
+            let sx = usize::from(t.cols());
+            let sy = usize::from(t.rows());
+            let copy = t.copy_screen();
+            let n = copy.history_size() + sy;
+            let kept = CopyLines {
+                rows: (0..n).map(|y| copy.used_row(y)).collect(),
+                copy: t.copy_screen(),
+                sy,
+                entry: false,
+            };
+            let unread = CopyLines {
+                rows: Vec::new(),
+                copy: t.copy_screen(),
+                sy,
+                entry: true,
+            };
+            for o in capture_opts()
+                .into_iter()
+                .filter(|o| o.start == LineRef::Start)
+            {
+                assert_eq!(
+                    capture(t, o),
+                    cells_only(|| capture(t, o)),
+                    "{label} pane {o:?}"
+                );
+                let want_mode = cells_only(|| capture_lines(&kept, sx, o));
+                assert_eq!(
+                    capture_lines(&kept, sx, o),
+                    want_mode,
+                    "{label} -M kept {o:?}"
+                );
+                assert_eq!(
+                    capture_lines(&unread, sx, o),
+                    want_mode,
+                    "{label} -M entry {o:?}"
+                );
+            }
+        };
+
+        // 1. Wide chars at last column (odd & even widths), wrapping,
+        //    half-overwritten wide chars (CUP + narrow overwrite, ECH),
+        //    and trailing SpacerTail with erased tail (-J/-T).
+        for cols in [9u16, 10] {
+            let mut t = PaneTerm::new(cols, 8, 100);
+            t.feed(
+                concat!(
+                    "1234567\u{4e2d}\r\n",
+                    "12345678\u{4e2d}x\r\n",
+                    "\x1b[31m\u{4e2d}\u{1f525}\x1b[m\r\n",
+                    "\u{4e2d}\u{6587}\x1b[2Gx\r\n",
+                    "\u{4e2d}\u{6587}\x1b[3Gy\r\n",
+                    "\u{4e2d}\u{6587}\x1b[2G\x1b[1X\r\n",
+                    "ab\u{4e2d}   \x1b[5G\x1b[K\r\n",
+                    "\x1b[44m\u{4e2d}\x1b[m",
+                )
+                .as_bytes(),
+            );
+            check_all(&t, &format!("wide-edges-{cols}"));
+            t.resize(7, 8);
+            check_all(&t, &format!("wide-reflow-{cols}->7"));
+        }
+
+        // 2. No-reflow resize (alternate screen resized narrower, cutting
+        //    wide characters at the right edge).
+        let mut alt = PaneTerm::new(12, 5, 100);
+        alt.feed(
+            "\x1b[?1049h\x1b[32m\u{4e2d}\u{6587}\u{1f525}\u{4e2d}\u{6587}\u{1f525}\x1b[m\r\nab\u{4e2d}\u{6587}\u{1f525}\r\n"
+                .as_bytes(),
+        );
+        alt.resize(7, 5);
+        check_all(&alt, "no-reflow-alt-12->7");
+        alt.resize(6, 5);
+        check_all(&alt, "no-reflow-alt-7->6");
+
+        // 3. `codepoint-widths` overrides: narrow->wide (U+25B6),
+        //    ASCII->wide (U+0060), wide->narrow (U+9F99).
+        let mut overridden = PaneTerm::new(12, 5, 100);
+        {
+            let guard = WidthGuard;
+            crate::set_width_overrides(&[
+                (0x0060, 0x0060, 2),
+                (0x25b6, 0x25b6, 2),
+                (0x9f99, 0x9f99, 1),
+            ]);
+            overridden.feed(
+                "a`b\x1b[31m`\x1b[m\r\n\u{25b6}x\u{9f99}y\r\n\x1b[42m\u{25b6}\x1b[m  \r\n"
+                    .as_bytes(),
+            );
+            drop(guard);
+        }
+        check_all(&overridden, "codepoint-widths");
+    }
+
+    /// Synthetic `Row`s in `mode_plain_cells`: mismatched `SpacerTail` style,
+    /// orphan `SpacerTail`, trailing width-2 without `SpacerTail`, and ASCII
+    /// width-2 + `SpacerTail`.
+    #[test]
+    fn wide_mode_plain_cells_edge_cases() {
+        struct SynthLines(Vec<Row>);
+        impl Lines for SynthLines {
+            fn history_size(&self) -> usize {
+                0
+            }
+            fn screen_rows(&self) -> usize {
+                self.0.len()
+            }
+            fn line(&self, y: usize) -> &Row {
+                &self.0[y]
+            }
+            fn time(&self, _y: usize) -> i64 {
+                0
+            }
+            fn starts(&self, _y: usize, _output: bool) -> bool {
+                false
+            }
+        }
+
+        let red = Style {
+            fg: Color::Palette(1),
+            ..Style::default()
+        };
+        let blue_bg = Style {
+            bg: Color::Palette(4),
+            ..Style::default()
+        };
+        let mk = |text: &str, width: u8, style: Style| Cell {
+            text: CellText::from(text),
+            width,
+            style,
+            acs: false,
+            link: None,
+            tab: false,
+        };
+        let synth = SynthLines(vec![
+            // Wide char (red) followed by SpacerTail with a DIFFERENT style (blue_bg):
+            // SpacerTail's style must NOT leak into SGR or `last.style`.
+            Row {
+                cells: vec![mk("\u{4e2d}", 2, red), mk("", 0, blue_bg), mk("x", 1, red)],
+                wrapped: false,
+            },
+            // Orphan SpacerTail at col 0: must fall back cleanly.
+            Row {
+                cells: vec![mk("", 0, Style::default()), mk("a", 1, Style::default())],
+                wrapped: false,
+            },
+            // Width-2 at last cell without SpacerTail: must fall back cleanly.
+            Row {
+                cells: vec![mk("a", 1, Style::default()), mk("\u{4e2d}", 2, red)],
+                wrapped: false,
+            },
+            // ASCII width-2 + SpacerTail followed by narrow ASCII.
+            Row {
+                cells: vec![mk("A", 2, red), mk("", 0, blue_bg), mk("b", 1, red)],
+                wrapped: false,
+            },
+        ]);
+        for o in capture_opts()
+            .into_iter()
+            .filter(|o| o.start == LineRef::Start)
+        {
+            assert_eq!(
+                capture_lines(&synth, 10, o),
+                cells_only(|| capture_lines(&synth, 10, o)),
+                "synth-mode {o:?}"
+            );
         }
     }
 

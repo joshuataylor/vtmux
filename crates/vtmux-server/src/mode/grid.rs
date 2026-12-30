@@ -896,31 +896,68 @@ pub(super) mod tests {
         }
     }
 
-    /// `capture-pane -M` of all of a copy writes an unread line of plain
-    /// text from the entry copy, keeping no row for it (a 1M-line history
-    /// kept a row of cells per line, and took 6x tmux's time), and writes
+    /// `capture-pane -M` of all of a copy writes unread lines from the entry
+    /// copy without keeping a `Row` for any of them — including wide, tab,
+    /// cluster, link and ACS rows, and under `-F`, `-H` and `-e` — and writes
     /// what it writes once every line is read.
     #[test]
     fn capture_of_the_copy_keeps_no_lines() {
         let mut t = PaneTerm::new(40, 5, 5000);
         for i in 0..3000 {
-            let red = if i % 10 == 0 { "\x1b[31mred\x1b[m" } else { "" };
-            t.feed(format!("line {i} \\ {red}\r\n").as_bytes());
+            let line = match i % 6 {
+                0 => format!("line {i} \\ \x1b[31mred\x1b[m\r\n"),
+                1 => format!("wide {i} \u{4e2d}\u{6587} \u{1f525}\r\n"),
+                2 => format!("tab\t{i}\tb\r\n"),
+                3 => format!("cluster {i} e\u{301} \u{1f468}\u{200d}\u{1f469}\r\n"),
+                4 => format!("\x1b]8;;http://h/{i}\x1b\\link\x1b]8;;\x1b\\ {i}\r\n"),
+                _ => format!("acs \x1b(0qqq\x1b(B {i}\r\n"),
+            };
+            t.feed(line.as_bytes());
         }
         let (g, _, _) = Grid::clone_of(&t, 40, 5, false);
-        let opts = vtmux_vt::CaptureOpts {
-            start: vtmux_vt::LineRef::Start,
-            end: vtmux_vt::LineRef::End,
-            ..vtmux_vt::CaptureOpts::default()
-        };
-        let captured = vtmux_vt::capture_lines(&g, 40, opts);
-        assert!(g.kept_lines() <= 300, "{} lines kept", g.kept_lines());
+        let cases = [
+            vtmux_vt::CaptureOpts {
+                start: vtmux_vt::LineRef::Start,
+                end: vtmux_vt::LineRef::End,
+                ..vtmux_vt::CaptureOpts::default()
+            },
+            vtmux_vt::CaptureOpts {
+                escapes: true,
+                start: vtmux_vt::LineRef::Start,
+                end: vtmux_vt::LineRef::End,
+                ..vtmux_vt::CaptureOpts::default()
+            },
+            vtmux_vt::CaptureOpts {
+                flags: true,
+                start: vtmux_vt::LineRef::Start,
+                end: vtmux_vt::LineRef::End,
+                ..vtmux_vt::CaptureOpts::default()
+            },
+            vtmux_vt::CaptureOpts {
+                hyperlinks: true,
+                start: vtmux_vt::LineRef::Start,
+                end: vtmux_vt::LineRef::End,
+                ..vtmux_vt::CaptureOpts::default()
+            },
+        ];
+        let mut unread = Vec::new();
+        for &opts in &cases {
+            unread.push(vtmux_vt::capture_lines(&g, 40, opts));
+            assert_eq!(g.kept_lines(), 0, "kept lines grew for {opts:?}");
+        }
         for y in 0..=g.last() {
             let _ = g.row(y);
         }
         assert_eq!(g.kept_lines(), g.last() + 1);
-        assert_eq!(vtmux_vt::capture_lines(&g, 40, opts), captured);
-        assert_eq!(captured, vtmux_vt::capture(&t, opts));
+        for (&opts, captured) in cases.iter().zip(&unread) {
+            assert_eq!(
+                vtmux_vt::capture_lines(&g, 40, opts),
+                *captured,
+                "unread vs read mismatch for {opts:?}"
+            );
+        }
+        // Plain capture (without -e/-F/-H) matches the pane byte for byte.
+        assert_eq!(unread[0], vtmux_vt::capture(&t, cases[0]));
     }
 
     /// A copy keeps each line's `cellused` (`grid_duplicate_lines`), cells
